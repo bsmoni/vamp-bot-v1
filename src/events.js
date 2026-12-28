@@ -1,0 +1,391 @@
+import { expandAlias } from './aliases.js'
+import {
+  Events,
+  PermissionFlagsBits as P,
+  MessageFlags,
+  ChannelType,
+} from 'discord.js'
+import { commands, parsePrefix, parseSlash } from './commands.js'
+import { run } from './dispatch.js'
+import { textChannel, live, safeRole } from './permissions.js'
+import { state, reward } from './db.js'
+import { safe, UserError, check } from './config.js'
+import { log, card, render } from './common.js'
+import { click, manageTicket } from './tickets.js'
+import { enter, publish } from './draws.js'
+import { onVoice, recoverRooms } from './voice.js'
+import { vmButtons } from './voice-commands.js'
+import { personal, revertExpired } from './subscription.js'
+import { stop } from './music.js'
+const counts = new Map()
+function count(key, windowMs) {
+  const now = Date.now(),
+    existing = counts.get(key)
+  const n =
+    existing && existing.until > now
+      ? existing
+      : { total: 0, until: now + windowMs }
+  n.total++
+  counts.set(key, n)
+  return n.total
+}
+const cleanCounts = () => {
+  for (const [k, v] of counts) if (v.until < Date.now()) counts.delete(k)
+}
+const warn = (e) => console.error('Bot event error:', e.name, e.code || '')
+const errorText = (e) =>
+  e instanceof UserError
+    ? e.message
+    : e.name === 'ZodError'
+      ? 'Check your inputs and try again.'
+      : 'Could not complete that action. Check permissions, channel settings and role order.'
+export async function interact(ctx, i) {
+  const { db, g, ch, m } = ctx
+  if (i.isChatInputCommand()) return run({ ...ctx, ...parseSlash(i) })
+  const kind = i.customId.slice(2)
+  check(i.message.author.id === g.client.user.id, 'Invalid control.')
+  if (i.isStringSelectMenu() && kind === 'ticket')
+    return click(ctx, i.message.id, kind, i.values[0])
+  if (i.isButton()) {
+    if (kind === 'toggle') return click(ctx, i.message.id, kind)
+    if (['claim', 'close'].includes(kind))
+      return manageTicket({ ...ctx, key: kind })
+    if (kind === 'enter') return enter(db, g.id, ch.id, i.message.id, m.id)
+    if (kind.startsWith('vm-') && vmButtons.includes(kind.slice(3)))
+      return run({ ...ctx, key: kind, args: {} })
+  }
+  check(false, 'Unknown control.')
+}
+function payload(result) {
+  const data =
+    typeof result === 'string'
+      ? { content: result }
+      : {
+          content: result.text,
+          embeds: result.embeds,
+          components: result.components,
+        }
+  return { ...data, allowedMentions: safe }
+}
+async function deliver(result, send) {
+  if (!result) return
+  try {
+    await send(payload(result))
+  } finally {
+    if (result.after) await result.after()
+  }
+}
+async function message(db, conf, msg) {
+  const g = msg.guild,
+    ch = msg.channel,
+    m = msg.member
+  if (!g || !m || msg.author.bot || msg.webhookId || !textChannel(ch)) return
+  const st = await state(db, g.id),
+    s = st.s
+  const mod = m.permissions.has(P.ManageMessages)
+  const spam = s.spam && count('spam:' + g.id + ':' + m.id, 6000) > 6
+  if (
+    !mod &&
+    (spam ||
+      (s.links &&
+        /(?:https?:\/\/|discord(?:app)?\.com\/invite\/|discord\.gg\/|www\.)/i.test(
+          msg.content,
+        )))
+  ) {
+    if (msg.deletable) await msg.delete()
+    if (spam && m.moderatable) await m.timeout(60000, 'Vamp anti-spam')
+    if (count('alert:' + g.id + ':' + m.id, 10000) === 1)
+      await log(
+        db,
+        g,
+        s,
+        m.id,
+        spam ? 'Spam filter triggered' : 'Link filter triggered',
+      )
+    return
+  }
+  const prefix = messagePrefix(msg.content, s.prefix, g.client.user.id)
+  if (!prefix) {
+    if (
+      s.xp &&
+      msg.content.trim().length >= 3 &&
+      count('xp:' + g.id + ':' + m.id, 60000) === 1
+    )
+      await reward(db, g.id, m.id, 'xp')
+    return
+  }
+  if (count('cmd:' + g.id + ':' + m.id, 5000) > 5) return
+  try {
+    let cmd = parsePrefix(msg.content, prefix)
+    if (!cmd && prefix === s.prefix) return
+    if (!cmd)
+      return ch.send({
+        content: 'My prefix is ' + s.prefix + '. Use /help for commands.',
+        allowedMentions: safe,
+      })
+    if (!commands.has(cmd.key)) cmd = await expandAlias(db, g.id, cmd)
+    const actor =
+      commands.get(cmd.key)?.perm ||
+      ['claim', 'close', 'ticket'].includes(cmd.key)
+        ? await live(g, m.id)
+        : m
+    const result = await run({ db, g, ch, m: actor, st, conf, ...cmd })
+    await deliver(result, (data) => ch.send(data))
+  } catch (e) {
+    if (!(e instanceof UserError)) warn(e)
+    await ch.send({ content: errorText(e), allowedMentions: safe })
+  }
+}
+async function memberEvent(db, m, joined) {
+  const g = m.guild
+  if (m.user.bot) return
+  const st = await state(db, g.id),
+    s = st.s
+  const k = joined ? 'welcome' : 'goodbye',
+    c = g.channels.cache.get(s[k])
+  if (joined && s.raid && count('raid:' + g.id, 15000) === 8)
+    await log(
+      db,
+      g,
+      s,
+      m.id,
+      'Raid alert: 8 joins in 15 seconds. Review new accounts.',
+    )
+  if (joined && s.autorole && st.auto_author) {
+    try {
+      const r = g.roles.cache.get(s.autorole)
+      safeRole(g, r, await live(g, st.auto_author))
+      await m.roles.add(r)
+    } catch {
+      await log(db, g, s, m.id, 'Autorole skipped: check permissions.')
+    }
+  }
+  if (textChannel(c))
+    await c.send({
+      embeds: [
+        card(s, joined ? 'Welcome' : 'Goodbye', render(s[k + 'Text'], g, m)),
+      ],
+      allowedMentions: safe,
+    })
+}
+export function wire(client, db, conf) {
+  const handle = (event, fn) =>
+    client.on(event, (...args) =>
+      Promise.resolve()
+        .then(() => fn(...args))
+        .catch(warn),
+    )
+  handle(Events.MessageCreate, (msg) => message(db, conf, msg))
+  handle(Events.GuildMemberAdd, (m) => memberEvent(db, m, true))
+  handle(Events.GuildMemberRemove, async (m) => {
+    await removeLink(db, m)
+    await memberEvent(db, m, false)
+  })
+  handle(Events.GuildMemberUpdate, async (_, m) => {
+    if (!m.permissions.has(P.ManageGuild)) await removeLink(db, m)
+  })
+  handle(Events.VoiceStateUpdate, (old, now) => onVoice(db, old, now))
+  handle(Events.ChannelDelete, async (c) => {
+    for (const table of ['tickets', 'rooms', 'locks', 'panels', 'draws'])
+      await db.query(
+        'DELETE FROM ' + table + ' WHERE guild=$1 AND channel=$2',
+        [c.guildId, c.id],
+      )
+  })
+  handle(Events.GuildDelete, async (g) => {
+    if (g.available !== false)
+      await db.query('DELETE FROM premium_links WHERE guild=$1', [g.id])
+    stop(g.id)
+  })
+  handle(Events.MessageDelete, async (msg) => {
+    if (msg.guildId && msg.author?.id === client.user.id) {
+      await db.query('DELETE FROM panels WHERE guild=$1 AND message=$2', [
+        msg.guildId,
+        msg.id,
+      ])
+      await db.query('DELETE FROM draws WHERE guild=$1 AND message=$2', [
+        msg.guildId,
+        msg.id,
+      ])
+    }
+  })
+  for (const ev of [Events.MessageDelete, Events.MessageUpdate])
+    handle(ev, async (msg) => {
+      if (
+        !msg.guild ||
+        !msg.author ||
+        msg.author.bot ||
+        !textChannel(msg.channel)
+      )
+        return
+      const { s } = await state(db, msg.guild.id)
+      if (s.log && msg.channelId !== s.log)
+        await log(
+          db,
+          msg.guild,
+          s,
+          msg.author.id,
+          (ev === Events.MessageDelete ? 'Deleted' : 'Edited') +
+            ' message ' +
+            msg.id +
+            ' in ' +
+            msg.channelId,
+        )
+    })
+  handle(Events.InteractionCreate, async (i) => {
+    if (
+      !i.inGuild() ||
+      !(
+        i.isChatInputCommand() ||
+        ((i.isButton() || i.isStringSelectMenu()) &&
+          i.customId.startsWith('v:'))
+      )
+    )
+      return
+    const g = i.guild,
+      ch = i.channel
+    let hidden = true
+    if (i.isChatInputCommand()) {
+      try {
+        hidden = commands.get(parseSlash(i).key)?.privateReply ?? true
+      } catch {
+        return i.reply({
+          content: 'This command is out of date. Try /help.',
+          flags: MessageFlags.Ephemeral,
+        })
+      }
+    }
+    await i.deferReply(hidden ? { flags: MessageFlags.Ephemeral } : {})
+    try {
+      check(
+        g &&
+          (textChannel(ch) ||
+            (ch?.type === ChannelType.GuildVoice &&
+              i.isButton() &&
+              i.customId.startsWith('v:vm-'))),
+        'Use a server text channel or a voice control panel.',
+      )
+      check(
+        count('cmd:' + g.id + ':' + i.user.id, 5000) <= 5,
+        'Slow down a moment.',
+      )
+      const m = await live(g, i.user.id),
+        st = await state(db, g.id)
+      const result = await interact({ db, g, ch, m, st, conf }, i)
+      await deliver(result, (data) => i.editReply(data))
+    } catch (e) {
+      if (!(e instanceof UserError)) warn(e)
+      await i.editReply({ content: errorText(e), allowedMentions: safe })
+    }
+  })
+  async function refresh(g) {
+    if (!g?.available) return
+    await state(db, g.id)
+    await refreshLink(db, g, conf).catch(warn)
+    await revertExpired(db, g)
+  }
+  for (const event of [
+    Events.EntitlementCreate,
+    Events.EntitlementUpdate,
+    Events.EntitlementDelete,
+  ])
+    handle(event, async (ent) => {
+      if (ent.skuId !== conf.sku || !ent.userId) return
+      const { rows } = await db.query(
+        'SELECT guild FROM premium_links WHERE uid=$1',
+        [ent.userId],
+      )
+      await personal(db, client, conf, ent.userId, true)
+      for (const r of rows) {
+        const g = client.guilds.cache.get(r.guild)
+        if (g?.available) await revertExpired(db, g).catch(warn)
+      }
+    })
+  handle(Events.GuildCreate, refresh)
+  let ticking = false
+  async function tick() {
+    if (ticking || !client.isReady()) return
+    ticking = true
+    try {
+      cleanCounts()
+      const { rows } = await db.query(
+        'SELECT guild,message FROM draws WHERE NOT published AND ends<=now() ORDER BY ends LIMIT 50',
+      )
+      for (const d of rows) {
+        const g = client.guilds.cache.get(d.guild)
+        if (g?.available)
+          await publish(
+            db,
+            g,
+            (await state(db, g.id)).s,
+            d.message,
+            'auto',
+          ).catch(warn)
+      }
+    } finally {
+      ticking = false
+    }
+  }
+  async function hourly() {
+    await db.query('DELETE FROM sessions WHERE expires<now()')
+    await db.query("DELETE FROM audit WHERE created<now()-interval '30 days'")
+    await db.query(
+      "DELETE FROM draws WHERE published AND ends<now()-interval '30 days'",
+    )
+    await db.query(
+      "DELETE FROM tickets WHERE channel IS NULL AND created<now()-interval '5 minutes'",
+    )
+    for (const g of client.guilds.cache.values())
+      if (g.available) {
+        await refresh(g).catch(warn)
+        await recoverRooms(db, g).catch(warn)
+      }
+  }
+  const timers = [
+    setInterval(() => tick().catch(warn), 15000),
+    setInterval(() => hourly().catch(warn), 300000),
+  ]
+  client.once(Events.ClientReady, () => {
+    hourly().catch(warn)
+    tick().catch(warn)
+  })
+  return () => timers.forEach(clearInterval)
+}
+async function removeLink(db, m) {
+  const r = await db.query(
+    'DELETE FROM premium_links WHERE guild=$1 AND uid=$2',
+    [m.guild.id, m.id],
+  )
+  if (r.rowCount) await revertExpired(db, m.guild)
+}
+export async function refreshLink(db, g, conf) {
+  const {
+    rows: [link],
+  } = await db.query('SELECT uid FROM premium_links WHERE guild=$1', [g.id])
+  if (!link) return
+  const uid = link.uid
+  const member = await live(g, uid).catch((e) => {
+    if (e.code === 10007) return null
+    throw e
+  })
+  if (
+    !member?.permissions.has(P.ManageGuild) ||
+    !(await personal(db, g.client, conf, uid))
+  )
+    return removeLink(db, { guild: g, id: uid })
+  await db.query(
+    'UPDATE premium_links SET verified_at=now() WHERE guild=$1 AND uid=$2',
+    [g.id, uid],
+  )
+}
+export function messagePrefix(input, p, bot) {
+  if (input.startsWith(p)) return p
+  for (const mention of ['<@' + bot + '>', '<@!' + bot + '>']) {
+    if (
+      input === mention ||
+      (input.startsWith(mention) && /^\s/.test(input.slice(mention.length)))
+    )
+      return mention
+  }
+  return null
+}

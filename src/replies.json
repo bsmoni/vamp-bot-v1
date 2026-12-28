@@ -1,0 +1,7 @@
+[
+  {
+    "name": "about",
+    "description": "Learn about Vamp",
+    "reply": "Hi {user}! I’m Vamp. Try /help to see what I can do in {server}."
+  }
+]

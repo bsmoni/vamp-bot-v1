@@ -1,0 +1,11 @@
+*
+!package.json
+!package-lock.json
+!src/
+!src/*.js
+!src/replies.json
+!src/schema.sql
+!public/
+!public/*
+!tracks/
+!tracks/README.md

@@ -1,0 +1,32 @@
+{
+  "name": "vamp",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Multi-server Discord bot and dashboard",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.js",
+    "register": "node --env-file-if-exists=.env src/register.js",
+    "check": "node --env-file-if-exists=.env src/check.js",
+    "premium": "node --env-file-if-exists=.env src/premium.js",
+    "test": "node --test",
+    "preview": "node src/preview.js"
+  },
+  "dependencies": {
+    "@discordjs/voice": "0.19.2",
+    "@fontsource-variable/manrope": "6.0.0",
+    "@fontsource-variable/space-grotesk": "6.0.1",
+    "cookie": "2.0.2",
+    "discord.js": "14.29.0",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.6",
+    "helmet": "9.0.0",
+    "opusscript": "0.0.8",
+    "pg": "8.23.1",
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
+  }
+}

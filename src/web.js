@@ -1,0 +1,328 @@
+import express from 'express'
+import helmet from 'helmet'
+import { rateLimit } from 'express-rate-limit'
+import { parseCookie, stringifySetCookie } from 'cookie'
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
+import { check, id, invite, UserError, settings } from './config.js'
+import { staff, live, visibleChannels, update, above } from './permissions.js'
+import { state, customize } from './db.js'
+import { publishPanel, removePanel } from './tickets.js'
+import { brand, storeLink, personal, linkPremium } from './subscription.js'
+import { validated, slash, commands } from './commands.js'
+const token = () => randomBytes(32).toString('hex')
+const hash = (s) => createHash('sha256').update(s).digest('hex')
+const equal = (a, b) =>
+  typeof a === 'string' &&
+  typeof b === 'string' &&
+  a.length === b.length &&
+  timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)))
+const api = 'https://discord.com/api/v10'
+async function discord(path, opts) {
+  const r = await fetch(api + path, {
+    ...opts,
+    signal: AbortSignal.timeout(10000),
+    redirect: 'error',
+  })
+  check(r.ok, 'Discord login failed. Please try again.')
+  return r.json()
+}
+export function web(client, db, conf) {
+  const app = express()
+  app.disable('x-powered-by')
+  if (conf.proxy) app.set('trust proxy', 1)
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'https://cdn.discordapp.com', 'data:', 'blob:'],
+          frameAncestors: ["'none'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'none'"],
+          upgradeInsecureRequests: null,
+        },
+      },
+      referrerPolicy: { policy: 'same-origin' },
+      strictTransportSecurity: conf.base.startsWith('https:')
+        ? undefined
+        : false,
+    }),
+  )
+  const dir = fileURLToPath(new URL('../public/', import.meta.url))
+  app.use(express.static(dir, { dotfiles: 'deny', index: 'index.html' }))
+  for (const face of ['manrope', 'space-grotesk'])
+    app.get('/' + face + '.woff2', (_, res) =>
+      res.sendFile(
+        fileURLToPath(
+          new URL(
+            '../node_modules/@fontsource-variable/' +
+              face +
+              '/files/' +
+              face +
+              '-latin-wght-normal.woff2',
+            import.meta.url,
+          ),
+        ),
+      ),
+    )
+  app.get('/health', async (_, res) => {
+    await db.query('SELECT 1')
+    res.status(client.isReady() ? 200 : 503).json({ ready: client.isReady() })
+  })
+  app.use(
+    rateLimit({
+      windowMs: 60000,
+      limit: 100,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+  )
+  app.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store')
+    req.cookies = parseCookie(req.headers.cookie || '')
+    next()
+  })
+  const secure = conf.base.startsWith('https:'),
+    cookieName = secure ? '__Host-vamp' : 'vamp'
+  const set = (res, name, value, maxAge) =>
+    res.append(
+      'Set-Cookie',
+      stringifySetCookie({
+        name,
+        value,
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure,
+        maxAge,
+      }),
+    )
+  const callback = conf.base + '/auth/callback'
+  app.get('/auth/login', (_, res) => {
+    const state = token()
+    set(res, 'vamp_state', state, 600)
+    res.redirect(
+      'https://discord.com/oauth2/authorize?' +
+        new URLSearchParams({
+          client_id: conf.app,
+          response_type: 'code',
+          scope: 'identify guilds',
+          redirect_uri: callback,
+          state,
+        }),
+    )
+  })
+  app.get('/auth/callback', async (req, res) => {
+    const prev = req.cookies.vamp_state
+    set(res, 'vamp_state', '', 0)
+    check(
+      equal(req.query.state, prev) && typeof req.query.code === 'string',
+      'Log in again.',
+    )
+    const grant = await discord('/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: conf.app,
+        client_secret: conf.secret,
+        grant_type: 'authorization_code',
+        redirect_uri: callback,
+        code: req.query.code,
+      }),
+    })
+    const headers = { Authorization: 'Bearer ' + grant.access_token }
+    const [me, guilds] = await Promise.all([
+      discord('/users/@me', { headers }),
+      discord('/users/@me/guilds?limit=200', { headers }),
+    ])
+    const session = token()
+    await db.query(
+      "INSERT INTO sessions(hash,uid,username,csrf,expires,guilds) VALUES($1,$2,$3,$4,now()+interval '8 hours',$5)",
+      [
+        hash(session),
+        id.parse(me.id),
+        me.username,
+        token(),
+        guilds.map((g) => g.id),
+      ],
+    )
+    set(res, cookieName, session, 28800)
+    res.redirect('/')
+  })
+  app.use('/api', async (req, res, next) => {
+    const sid = req.cookies[cookieName]
+    req.user = sid
+      ? (
+          await db.query(
+            'SELECT * FROM sessions WHERE hash=$1 AND expires>now()',
+            [hash(sid)],
+          )
+        ).rows[0]
+      : null
+    if (req.method !== 'GET') {
+      if (
+        !req.user ||
+        req.get('origin') !== conf.base ||
+        !equal(req.get('x-vamp-csrf'), req.user.csrf)
+      )
+        return res.status(403).json({ error: 'Sign in again to continue.' })
+    }
+    next()
+  })
+  app.get('/api/me', async (req, res) => {
+    const u = req.user
+    const servers = []
+    if (u)
+      for (const gid of u.guilds) {
+        const g = client.guilds.cache.get(gid)
+        if (!g?.available) continue
+        const m =
+          g.members.cache.get(u.uid) || (await live(g, u.uid).catch(() => null))
+        if (staff(m))
+          servers.push({
+            id: g.id,
+            name: g.name,
+            icon: g.iconURL({ size: 64 }),
+          })
+      }
+    res.json({
+      invite: invite(conf.app),
+      checkout: storeLink(conf.app, conf.sku),
+      subscribed: u
+        ? await personal(db, client, conf, u.uid).catch(() => null)
+        : false,
+      user: u?.username,
+      csrf: u?.csrf,
+      servers,
+      ready: client.isReady(),
+      commands: slash().map((c) => ({
+        name: c.name,
+        description: c.description,
+        sub: c.options
+          .filter((a) => a.type === 1 || a.type === 2)
+          .map((a) => a.name),
+      })),
+    })
+  })
+  app.post('/api/logout', async (req, res) => {
+    await db.query('DELETE FROM sessions WHERE hash=$1', [req.user.hash])
+    set(res, cookieName, '', 0)
+    res.json({ ok: true })
+  })
+  app.use('/api/g/:gid', async (req, res, next) => {
+    const g = client.guilds.cache.get(req.params.gid)
+    if (!req.user?.guilds.includes(req.params.gid) || !g?.available)
+      return res.status(403).json({ error: 'No access to this server.' })
+    const m = await live(g, req.user.uid).catch(() => null)
+    if (!staff(m))
+      return res.status(403).json({ error: 'Manage Server is required.' })
+    req.ctx = { g, m, db, conf, st: await state(db, g.id) }
+    next()
+  })
+  app.get('/api/g/:gid', async (req, res) => {
+    const { g, m, st } = req.ctx
+    const channels = visibleChannels(g, m)
+    const [cmds, panels, activity] = await Promise.all([
+      db.query('SELECT name,body FROM responses WHERE guild=$1 ORDER BY name', [
+        g.id,
+      ]),
+      db.query(
+        "SELECT message,channel,data FROM panels WHERE guild=$1 AND kind='ticket' ORDER BY message DESC",
+        [g.id],
+      ),
+      db.query(
+        'SELECT action,created,actor FROM audit WHERE guild=$1 ORDER BY id DESC LIMIT 30',
+        [g.id],
+      ),
+    ])
+    const visible = new Set(channels.map((c) => c.id))
+    res.json({
+      name: g.name,
+      settings: st.s,
+      revision: st.revision,
+      premium: st.premium,
+      subscribed: await personal(db, client, conf, m.id).catch(() => null),
+      linked: st.sponsor === m.id,
+      sponsored: !!st.sponsor,
+      until: st.premium_until,
+      checkout: storeLink(conf.app, conf.sku),
+      channels,
+      roles: g.roles.cache
+        .filter((r) => r.id !== g.id && !r.managed && above(m, r))
+        .map((r) => ({ id: r.id, name: r.name })),
+      profile: {
+        nick: g.members.me.nickname || '',
+        avatar: g.members.me.displayAvatarURL({ size: 256 }),
+      },
+      commands: cmds.rows,
+      panels: panels.rows.filter((p) => visible.has(p.channel)),
+      activity: activity.rows,
+      rate: g.maximumBitrate / 1000,
+    })
+  })
+  app.use('/api/g/:gid', express.json({ limit: '1550kb', strict: true }))
+  app.post('/api/g/:gid/:action', async (req, res) => {
+    const ctx = req.ctx,
+      { g, m, st } = ctx,
+      input = req.body
+    const action = req.params.action
+    if (action === 'settings') {
+      const data = z
+        .object({ settings, revision: z.number().int() })
+        .strict()
+        .parse(input)
+      check(
+        data.revision === st.revision,
+        'Settings changed. Refresh this page.',
+      )
+      if (!st.premium)
+        check(
+          data.settings.color === st.s.color &&
+            data.settings.footer === st.s.footer,
+          'Premium is required for custom styles.',
+        )
+      await update(ctx, data.settings)
+    } else if (action === 'custom' || action === 'delete') {
+      const c = validated(
+        input.name,
+        action === 'delete' ? 'delete' : input.body,
+      )
+      await customize(
+        db,
+        g.id,
+        m.id,
+        c.name,
+        action === 'delete' ? null : c.body,
+      )
+    } else if (action === 'panel') await publishPanel(ctx, input)
+    else if (action === 'remove-panel')
+      await removePanel(ctx, id.parse(input.message))
+    else if (action === 'profile') await brand(ctx, input)
+    else if (action === 'refresh') {
+      check(conf.sku, 'Checkout is not configured.')
+      await personal(db, client, conf, m.id, true)
+    } else if (action === 'activate' || action === 'unlink') {
+      z.object({}).strict().parse(input)
+      await linkPremium(ctx, action === 'activate')
+    } else return res.sendStatus(404)
+    res.json({ ok: true })
+  })
+  app.use((e, req, res, next) => {
+    if (res.headersSent) return next(e)
+    const known =
+      e instanceof UserError || e.name === 'ZodError' || e.status === 413
+    if (!known) console.error('Dashboard error:', e.name, e.code || '')
+    res.status(known ? 400 : 503).json({
+      error:
+        e instanceof UserError
+          ? e.message
+          : known
+            ? 'Check the fields or file size.'
+            : 'Could not complete that request. Check the bot’s permissions and try again.',
+    })
+  })
+  return app
+}

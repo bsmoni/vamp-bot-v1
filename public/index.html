@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vamp — Server dashboard</title>
+    <link rel="icon" href="/vamp.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="word"><img src="/vamp.png" alt="" />Vamp</a>
+      <div id="user"></div>
+    </header>
+    <div id="notice" role="status" hidden></div>
+    <main id="root"><p>Connecting to Vamp…</p></main>
+    <template id="landing"
+      ><section class="landing">
+        <div>
+          <span class="eyebrow">Discord bot</span>
+          <h1>Vamp</h1>
+          <p>
+            Manage your server, route support tickets and create temporary voice
+            rooms.
+          </p>
+          <div class="actions">
+            <a class="primary" href="/auth/login">Sign in with Discord</a
+            ><a class="btn invite" target="_blank" rel="noopener"
+              >Add to Discord</a
+            >
+          </div>
+        </div>
+        <img alt="Vampire with a high black collar" src="/vamp.png" /></section
+    ></template>
+    <template id="shell"
+      ><aside>
+        <label for="servers">Server</label
+        ><select id="servers"></select>
+        <nav aria-label="Dashboard"></nav>
+        <a target="_blank" rel="noopener" class="invite small"
+          >Add to another server ↗</a
+        >
+      </aside>
+      <article id="view"></article
+    ></template>
+  </body>
+</html>
