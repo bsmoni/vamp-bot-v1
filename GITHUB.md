@@ -22,6 +22,19 @@ npm run validate
 
 Use a clean checkout without production credentials. `npm run validate` runs lint, the bot checks, and the tests. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to include database tests. Otherwise, those tests are skipped locally. Never point it at your production database.
 
+## Register slash commands from GitHub
+
+Vamp already includes [src/register.js](src/register.js). The new [Register Discord commands](.github/workflows/register-discord.yml) workflow is manual, restricted to the repository owner on the `main` branch, and separate from deployment. It only publishes slash command definitions, not comma commands. No database or dashboard client secret is needed.
+
+1. Open the [Actions tab](https://github.com/bsmoni/vamp-bot-v1/actions), select **Register Discord commands** and click **Run workflow**. Choose `main` and leave the target as **preview** to see the command list without credentials or changes to Discord.
+2. Before your first real registration, open [Settings → Secrets and variables → Actions](https://github.com/bsmoni/vamp-bot-v1/settings/secrets/actions). Select **New repository secret** for each of these two entries:
+   * `DISCORD_CLIENT_ID`: the **Application ID** in the [Discord Developer Portal](https://discord.com/developers/applications) under **General Information**.
+   * `DISCORD_TOKEN`: the **bot token** from the same application, under **Bot**. Do not use a client secret, public key or your personal account token. Never paste a token into a workflow input, a file, a commit, a screenshot or a chat.
+3. Install Vamp on your test server with the bot and application command scopes. Choose **test** in the workflow, paste the numeric server ID under `guild_id` and leave confirmation blank. To copy a server ID, enable Discord Developer Mode and use **Copy Server ID** on that server. Check the job summary and try `/ping` after the bot is running.
+4. When you are ready to publish to all servers, choose **global**, leave the server ID empty, and type **GLOBAL** in the confirmation field. Check the result under **Actions**. If a test copy is still present, it may take precedence in that server. To remove just that copy, use `npm run register -- --clear-test` locally with its `TEST_GUILD_ID` set.
+
+**Important:** publishing replaces all application commands for the app in the selected scope, including any context menu commands. Use a dedicated Vamp app. The registrar checks the token's application ID before writing. Do not share repository write access with untrusted users. Updating a command's implementation still requires deploying the bot to your host. Use either the workflow or the local registration step below, not both.
+
 **Deploy:** Commit your edit in GitHub. GitHub stores the source; it does not keep the Discord process online. On the host, use a private checkout that you have authorized for read access. If you installed from a ZIP, use a fresh checkout or download a new ZIP and transfer your existing .env and tracks privately. See [HOSTING.md](HOSTING.md) for the VM and backup steps.
 
 ```sh

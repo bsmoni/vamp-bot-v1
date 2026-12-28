@@ -48,6 +48,8 @@ npm start
 
 The first run creates tables automatically in the empty database. Copy the printed invite URL to your browser and add Vamp to your test server. Try /ping and ,help. Open http://localhost:3000 and sign in. Use localhost, not 127.0.0.1, for this redirect. /health returns ready only when the database and gateway are connected. The PC must stay awake with the process running. A local dashboard is not publicly reachable. Use only one worker per app and database.
 
+**GitHub option:** See [Register slash commands from GitHub](GITHUB.md#register-slash-commands-from-github) to preview or publish with a manual workflow. For a local preview, run `npm run register -- --dry-run`.
+
 **Going public:** registration replaces the full set of commands for that app and scope. Use a dedicated app. With TEST_GUILD_ID still set, run npm run register -- --clear-test to remove only test commands. Remove TEST_GUILD_ID from .env, then run npm run register for global registration. In Docker replace npm run with sudo docker compose run --rm vamp npm run. No need to register on every boot. Public Bot, guild install and any Discord verification/intent approvals are separate from registration.
 
 ## 3. Configure your community

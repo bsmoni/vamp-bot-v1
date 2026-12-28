@@ -1,0 +1,58 @@
+name: Register Discord commands
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Preview without publishing, register in one test server, or publish globally
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - test
+          - global
+      guild_id:
+        description: Test server ID (required for test, blank for global)
+        type: string
+        required: false
+      confirmation:
+        description: Type GLOBAL to replace global commands (leave blank for preview or test)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vamp-discord-registration
+  cancel-in-progress: false
+
+jobs:
+  register:
+    name: Register slash commands
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      REGISTRATION_TARGET: ${{ inputs.target }}
+      TEST_GUILD_ID: ${{ inputs.guild_id }}
+      REGISTRATION_CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate and preview the command list
+        run: npm run register -- --dry-run
+      - name: Publish the selected scope
+        if: inputs.target != 'preview'
+        run: npm run register -- --github
+        env:
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
