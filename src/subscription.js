@@ -1,7 +1,7 @@
 import { Routes, PermissionFlagsBits as P } from 'discord.js'
 import { z } from 'zod'
 import sharp from 'sharp'
-import { check, id } from './config.js'
+import { check } from './config.js'
 import { audit, state, transaction } from './db.js'
 export function activeEntitlement(e, app, sku, uid, now = Date.now()) {
   return (

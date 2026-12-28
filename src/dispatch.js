@@ -1,6 +1,6 @@
 import { manageAlias } from './aliases.js'
 import { randomInt } from 'node:crypto'
-import { ButtonStyle, PermissionFlagsBits as P } from 'discord.js'
+import { PermissionFlagsBits as P } from 'discord.js'
 import {
   commands,
   usage,
@@ -11,7 +11,7 @@ import {
 import { check, invite, prefix, safe, id } from './config.js'
 import { live, update, authorize, textChannel } from './permissions.js'
 import { customize, reward, shop, buy, sendCoins } from './db.js'
-import { render, card, clean, row, button } from './common.js'
+import { render, card, clean } from './common.js'
 import { music } from './music.js'
 import { room } from './voice.js'
 import { panel, openTicket, manageTicket } from './tickets.js'

@@ -13,7 +13,9 @@
     "check": "node --env-file-if-exists=.env src/check.js",
     "premium": "node --env-file-if-exists=.env src/premium.js",
     "test": "node --test",
-    "preview": "node src/preview.js"
+    "preview": "node src/preview.js",
+    "lint": "eslint . --max-warnings=0",
+    "validate": "npm run lint && npm run check && npm test"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
@@ -28,5 +30,10 @@
     "pg": "8.23.1",
     "sharp": "0.35.6",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1"
   }
 }

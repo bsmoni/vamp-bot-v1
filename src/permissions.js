@@ -3,7 +3,7 @@ import {
   PermissionFlagsBits as P,
   PermissionsBitField,
 } from 'discord.js'
-import { check, id, settings } from './config.js'
+import { check, settings } from './config.js'
 import { saveSettings } from './db.js'
 export const textChannel = (c) => c?.type === T.GuildText
 export const staff = (m) => m?.permissions.has(P.ManageGuild)

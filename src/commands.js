@@ -404,8 +404,7 @@ export function resolve(key, parts) {
     key = 'config'
     parts.unshift('alias')
   }
-  let group = groups[key],
-    action
+  const group = groups[key]
   if (has(groups, key) && parts.length) parts[0] = parts[0].toLowerCase()
   if (has(groups, key) && has(group, parts[0])) {
     const sub = parts.shift()
@@ -419,23 +418,7 @@ export function resolve(key, parts) {
   }
   if (has(groups, key) && !commands.has(key))
     check(false, 'Choose a subcommand: ' + Object.keys(groups[key]).join(', '))
-  return { key, action }
-}
-function specs(c, action) {
-  if (!action) return c.args
-  if (['lock', 'unlock'].includes(action)) return []
-  return [
-    action === 'limit'
-      ? {
-          key: 'value',
-          type: 'Integer',
-          desc: 'Room capacity (0–99)',
-          min: 0,
-          max: 99,
-          optional: false,
-        }
-      : { ...c.args[1], optional: false },
-  ]
+  return { key }
 }
 function addOptions(b, args) {
   for (const a of args)
@@ -494,7 +477,7 @@ export function slash() {
         b.addSubcommand((t) =>
           addOptions(
             t.setName(key).setDescription(commands.get(v).description),
-            specs(commands.get(v), v === 'room' ? key : null),
+            commands.get(v).args,
           ),
         )
     }
@@ -532,11 +515,11 @@ export function parsePrefix(input, p) {
   }
   if (first.toLowerCase() === 'prefix' && words[0]?.toLowerCase() === 'set')
     words.shift()
-  const { key, action } = resolve(first.toLowerCase(), words),
+  const { key } = resolve(first.toLowerCase(), words),
     c = commands.get(key)
   if (!c) return { key, args: { args: words.join(' ') } }
-  const args = action ? { action } : {},
-    list = specs(c, action)
+  const args = {},
+    list = c.args
   for (const [i, a] of list.entries()) {
     const val =
       i === list.length - 1 ? words.splice(0).join(' ') : words.shift()
@@ -573,10 +556,10 @@ export function parseSlash(i) {
     i.options.getSubcommandGroup(false),
     i.options.getSubcommand(false),
   ].filter(Boolean)
-  const { key, action } = resolve(i.commandName, parts),
+  const { key } = resolve(i.commandName, parts),
     c = commands.get(key),
-    args = action ? { action } : {}
-  for (const a of specs(c, action)) {
+    args = {}
+  for (const a of c.args) {
     const v = i.options['get' + a.type](a.key, !a.optional)
     if (v != null) args[a.key] = typeof v === 'object' ? v.id : v
   }

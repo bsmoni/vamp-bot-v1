@@ -10,7 +10,7 @@ import { staff, live, visibleChannels, update, above } from './permissions.js'
 import { state, customize } from './db.js'
 import { publishPanel, removePanel } from './tickets.js'
 import { brand, storeLink, personal, linkPremium } from './subscription.js'
-import { validated, slash, commands } from './commands.js'
+import { validated, slash } from './commands.js'
 const token = () => randomBytes(32).toString('hex')
 const hash = (s) => createHash('sha256').update(s).digest('hex')
 const equal = (a, b) =>

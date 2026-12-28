@@ -1,6 +1,6 @@
 import { PermissionFlagsBits as P } from 'discord.js'
 import { check, id } from './config.js'
-import { live, above, target, safeRole } from './permissions.js'
+import { live, target, safeRole } from './permissions.js'
 import { clean, log } from './common.js'
 export async function moderate({ db, g, m, st, key, args: a, ch }) {
   const uid = a.user

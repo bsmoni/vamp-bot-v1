@@ -10,6 +10,18 @@ Use 1–32 lowercase letters, digits, underscores or hyphens, starting with a le
 
 **Edit a feature:** Command definitions and built-in shortcuts are in [src/commands.js](src/commands.js). Logic and access checks start in [src/dispatch.js](src/dispatch.js). Music search is in [src/library.js](src/library.js); playback is in [src/music.js](src/music.js). [src/subscription.js](src/subscription.js) handles purchases. Run `npm test` and `npm run check` on a test copy before deploying. Use a separate Discord test app and database for staging. Update the [command list](COMMANDS.md) when you change command names.
 
+**Check your changes:** Open the [Actions tab](https://github.com/bsmoni/vamp-bot-v1/actions) and select **JavaScript checks**. Pushes and pull requests targeting `main` run ESLint, validate the command definitions, and run the tests against a temporary PostgreSQL database. You can also run this workflow manually. It does not use Discord credentials, deploy the bot, or register commands.
+
+On your computer, install Node.js 24 (or run `nvm install` and `nvm use` with nvm installed), then run:
+
+```sh
+npm ci --ignore-scripts
+npm run lint
+npm run validate
+```
+
+Use a clean checkout without production credentials. `npm run validate` runs lint, the bot checks, and the tests. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to include database tests. Otherwise, those tests are skipped locally. Never point it at your production database.
+
 **Deploy:** Commit your edit in GitHub. GitHub stores the source; it does not keep the Discord process online. On the host, use a private checkout that you have authorized for read access. If you installed from a ZIP, use a fresh checkout or download a new ZIP and transfer your existing .env and tracks privately. See [HOSTING.md](HOSTING.md) for the VM and backup steps.
 
 ```sh

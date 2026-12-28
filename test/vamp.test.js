@@ -26,18 +26,12 @@ import {
   sendCoins,
   buy,
 } from '../src/db.js'
-import {
-  publishPanel,
-  click,
-  dropdown,
-  openTicket,
-  manageTicket,
-} from '../src/tickets.js'
+import { publishPanel, click, dropdown, manageTicket } from '../src/tickets.js'
 import { onVoice, room } from '../src/voice.js'
 import { enter, finalize } from '../src/draws.js'
 import { web } from '../src/web.js'
 import { run } from '../src/dispatch.js'
-import { tracks, music } from '../src/music.js'
+import { music } from '../src/music.js'
 const id = (n) => String(100000000000000000n + BigInt(n))
 const gid = id(10),
   other = id(11),
