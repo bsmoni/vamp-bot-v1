@@ -4,6 +4,7 @@ import { openDB } from './db.js'
 import { web } from './web.js'
 import { wire } from './events.js'
 import { stop, players } from './music.js'
+import { setupLavalink } from './lavalink.js'
 async function start() {
   const conf = config(),
     db = await openDB(conf.db)
@@ -62,6 +63,7 @@ async function start() {
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
+  setupLavalink(client)
   await client.login(conf.token)
 }
 start().catch((e) => {
