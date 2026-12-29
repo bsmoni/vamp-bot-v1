@@ -679,6 +679,9 @@ dbTest(
       'http://example.com',
       'https://example.com@unknown.example',
       'https://127.0.0.1',
+      'https://www.https://example.onrender.com',
+      'https://https://example.com',
+      'https://www.http://example.com/path',
     ]) {
       assert.equal(
         (
