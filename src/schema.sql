@@ -10,6 +10,19 @@ CREATE TABLE IF NOT EXISTS welcome_images (
  format text NOT NULL CHECK(format IN ('png','jpeg','gif','webp')),
  image bytea NOT NULL CHECK(octet_length(image) BETWEEN 1 AND 4194304)
 );
+-- Keep existing Discord uploads in welcome_images. A goodbye never reuses it.
+CREATE TABLE IF NOT EXISTS goodbye_images (
+ guild text PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+ format text NOT NULL CHECK(format IN ('png','jpeg','gif','webp')),
+ image bytea NOT NULL CHECK(octet_length(image) BETWEEN 1 AND 4194304)
+);
+-- Separate from guild settings so older workers can still read the settings.
+CREATE TABLE IF NOT EXISTS greeting_designs (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL CHECK(kind IN ('welcome','goodbye')),
+ design jsonb NOT NULL,
+ PRIMARY KEY(guild,kind)
+);
 CREATE TABLE IF NOT EXISTS responses (
  guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
  name text NOT NULL, body text NOT NULL, PRIMARY KEY(guild,name)

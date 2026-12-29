@@ -147,12 +147,12 @@ export function verifySettings(g, m, s, old = {}) {
     'Choose a ticket category and a support role together.',
   )
 }
-export async function update(ctx, patch) {
+export async function update(ctx, patch, after = null) {
   const { db, g, m, st } = ctx
   const s = settings.parse({ ...st.s, ...patch })
   verifySettings(g, m, s, st.s)
   if (s.autorole !== st.s.autorole) ctx.autoAuthor = s.autorole ? m.id : ''
-  await saveSettings(db, g.id, m.id, s, st.revision, ctx.autoAuthor)
+  await saveSettings(db, g.id, m.id, s, st.revision, ctx.autoAuthor, after)
 }
 export function visibleChannels(g, m) {
   return g.channels.cache

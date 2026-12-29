@@ -1,5 +1,6 @@
 import sharp from 'sharp'
 import { check } from './config.js'
+import { transaction } from './db.js'
 
 const maxBytes = 4 * 1024 * 1024
 const maxPixels = 24000000
@@ -22,7 +23,9 @@ export async function readWelcomeUpload(upload, download = fetch) {
   check(
     url.protocol === 'https:' &&
       ['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) &&
-      !url.username && !url.password && !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
       /^\/attachments\/\d+\/\d+\//.test(url.pathname),
     'Upload an image directly to Discord.',
   )
@@ -52,12 +55,29 @@ export async function readWelcomeUpload(upload, download = fetch) {
     }
     bytes = Buffer.concat(chunks, size)
   } catch {
-    check(false, 'Could not download the image. Reattach it (up to 4 MB) and try again.')
+    check(
+      false,
+      'Could not download the image. Reattach it (up to 4 MB) and try again.',
+    )
   }
-  check(bytes.length === upload.size, 'Image size changed. Reattach it and try again.')
+  check(
+    bytes.length === upload.size,
+    'Image size changed. Reattach it and try again.',
+  )
+  return readGreetingFile(bytes)
+}
+
+export async function readGreetingFile(bytes) {
+  check(
+    Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= maxBytes,
+    'Choose an image no larger than 4 MB.',
+  )
   let meta
   try {
-    meta = await sharp(bytes, { animated: true, limitInputPixels: maxPixels }).metadata()
+    meta = await sharp(bytes, {
+      animated: true,
+      limitInputPixels: maxPixels,
+    }).metadata()
   } catch {
     check(false, 'That file is not a supported image.')
   }
@@ -65,30 +85,58 @@ export async function readWelcomeUpload(upload, download = fetch) {
     formats.has(meta.format) &&
       meta.width > 0 &&
       meta.height > 0 &&
-      meta.width * (meta.pageHeight || meta.height) * (meta.pages || 1) <= maxPixels,
+      meta.width * (meta.pageHeight || meta.height) * (meta.pages || 1) <=
+        maxPixels,
     'Use a PNG, JPEG, GIF or WebP with at most 24 million total pixels.',
   )
   return { format: meta.format, bytes }
 }
 
 export async function saveWelcomeImage(db, guild, upload) {
-  const { format, bytes } = await readWelcomeUpload(upload)
+  const file = await readWelcomeUpload(upload)
+  await changeWelcomeImage(db, guild, file)
+}
+
+function table(kind) {
+  check(kind === 'welcome' || kind === 'goodbye', 'Invalid greeting.')
+  return kind === 'welcome' ? 'welcome_images' : 'goodbye_images'
+}
+
+export async function writeGreetingImage(db, guild, kind, file) {
+  const name = table(kind)
+  if (!file) return db.query('DELETE FROM ' + name + ' WHERE guild=$1', [guild])
   await db.query(
-    'INSERT INTO welcome_images(guild,format,image) VALUES($1,$2,$3) ON CONFLICT(guild) DO UPDATE SET format=excluded.format,image=excluded.image',
-    [guild, format, bytes],
+    'INSERT INTO ' +
+      name +
+      '(guild,format,image) VALUES($1,$2,$3) ON CONFLICT(guild) DO UPDATE SET format=excluded.format,image=excluded.image',
+    [guild, file.format, file.bytes],
   )
 }
 
-export async function loadWelcomeImage(db, guild) {
-  const { rows: [row] } = await db.query(
-    'SELECT format,image FROM welcome_images WHERE guild=$1',
+async function changeWelcomeImage(db, guild, file) {
+  await transaction(db, async (c) => {
+    // Lock the guild first, in the same order as dashboard updates.
+    await c.query('UPDATE guilds SET revision=revision+1 WHERE id=$1', [guild])
+    await writeGreetingImage(c, guild, 'welcome', file)
+  })
+}
+
+export async function loadWelcomeImage(db, guild, kind = 'welcome') {
+  const {
+    rows: [row],
+  } = await db.query(
+    'SELECT format,image FROM ' + table(kind) + ' WHERE guild=$1',
     [guild],
   )
   return row
-    ? { attachment: row.image, name: 'vamp-welcome.' + (row.format === 'jpeg' ? 'jpg' : row.format) }
+    ? {
+        attachment: row.image,
+        name:
+          'vamp-' + kind + '.' + (row.format === 'jpeg' ? 'jpg' : row.format),
+      }
     : null
 }
 
 export async function removeWelcomeImage(db, guild) {
-  await db.query('DELETE FROM welcome_images WHERE guild=$1', [guild])
+  await changeWelcomeImage(db, guild, null)
 }

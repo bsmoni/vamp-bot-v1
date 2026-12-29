@@ -3,6 +3,7 @@ import express from 'express'
 import { web } from './web.js'
 import { settings } from './config.js'
 import { slash } from './commands.js'
+import { readGreetingFile } from './welcome-upload.js'
 const demo = express()
 const fake = { app: '100000000000000000', base: 'http://127.0.0.1:3090' }
 const names = ['Midnight RP', 'After Hours']
@@ -44,6 +45,18 @@ const data = servers.map((g, i) => ({
   }),
   checkout: null,
   revision: 0,
+  member: {
+    display: 'Preview',
+    username: 'preview',
+    count: 128,
+    boosts: 4,
+    id: '100000000000000001',
+  },
+  greetings: {
+    welcome: { design: null, format: null },
+    goodbye: { design: null, format: null },
+  },
+  images: {},
   profile: { nick: 'Vamp', avatar: '/vamp.png' },
   commands: [{ name: 'rules', body: 'Read the server rules before you play.' }],
   panels: [],
@@ -63,11 +76,21 @@ demo.get('/api/me', (_, res) =>
     })),
   }),
 )
-demo.use(express.json({ limit: '1550kb' }))
+demo.use(express.json({ limit: '6mb' }))
+demo.get('/api/g/:id/greetings/:kind/image', (req, res) => {
+  const g = data.find((g) => g.id === req.params.id)
+  const k = req.params.kind
+  if (!['welcome', 'goodbye'].includes(k) || !g?.images[k])
+    return res.sendStatus(404)
+  res.type(g.greetings[k].format).send(g.images[k])
+})
 demo.get('/api/g/:id', (req, res) =>
-  res.json(data.find((g) => g.id === req.params.id)),
+  res.json(
+    data.find((g) => g.id === req.params.id),
+    (key, value) => (key === 'images' ? undefined : value),
+  ),
 )
-demo.post('/api/g/:id/:action', (req, res) => {
+demo.post('/api/g/:id/:action', async (req, res) => {
   const g = data.find((g) => g.id === req.params.id),
     v = req.body
   if (
@@ -84,7 +107,38 @@ demo.post('/api/g/:id/:action', (req, res) => {
       break
     case 'settings':
       g.settings = v.settings
+      g.revision++
       break
+    case 'greetings': {
+      const k = v.kind
+      if (!['welcome', 'goodbye'].includes(k) || g.revision !== v.revision)
+        return res.status(400).json({ error: 'Reload before saving.' })
+      let file
+      if (v.image) {
+        try {
+          file = await readGreetingFile(Buffer.from(v.image, 'base64'))
+        } catch {
+          return res.status(400).json({ error: 'Choose a supported image.' })
+        }
+      }
+      g.settings[k] = v.channel
+      g.settings[k + 'Text'] = v.text
+      g.settings[k + 'Style'] = v.style
+      g.settings[k + 'Seconds'] = v.seconds
+      if (k === 'welcome') {
+        g.settings.welcomePing = v.ping
+        g.settings.welcomeDM = v.dm.enabled
+        g.settings.welcomeDMText = v.dm.text
+      }
+      const info = g.greetings[k]
+      info.design = v.design
+      if (v.image !== undefined) {
+        g.images[k] = file?.bytes
+        info.format = file?.format || null
+      }
+      g.revision++
+      break
+    }
     case 'custom':
       g.commands = g.commands.filter((c) => c.name !== v.name)
       g.commands.push(v)
