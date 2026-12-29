@@ -180,3 +180,26 @@ CREATE TABLE IF NOT EXISTS community_rewards (
 ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_count integer NOT NULL DEFAULT 1 CHECK(winner_count BETWEEN 1 AND 20);
 ALTER TABLE draws ADD COLUMN IF NOT EXISTS winners text[] NOT NULL DEFAULT '{}';
 
+-- Guild-scoped welcome, role and announcement automation.
+CREATE TABLE IF NOT EXISTS announcement_publishers (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ channel text NOT NULL, actor text NOT NULL, PRIMARY KEY(guild,channel)
+);
+CREATE TABLE IF NOT EXISTS auto_roles (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL CHECK(kind IN ('members','bots','sticky')),
+ role text NOT NULL, actor text NOT NULL, PRIMARY KEY(guild,kind,role)
+);
+CREATE TABLE IF NOT EXISTS auto_role_restore (
+ guild text NOT NULL, uid text NOT NULL, role text NOT NULL,
+ kind text NOT NULL DEFAULT 'sticky', recorded timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(guild,uid,role), FOREIGN KEY(guild,kind,role) REFERENCES auto_roles(guild,kind,role) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS auto_role_controls (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL CHECK(kind IN ('button','dropdown','reaction')), channel text NOT NULL, message text NOT NULL,
+ role text NOT NULL, actor text NOT NULL, emoji text NOT NULL DEFAULT '',
+ PRIMARY KEY (guild,message,role), UNIQUE(guild,message,kind,emoji,role)
+);
+CREATE INDEX IF NOT EXISTS auto_role_events ON auto_role_controls(guild,channel,message,emoji);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_role_emoji ON auto_role_controls(guild,message,emoji) WHERE kind='reaction';

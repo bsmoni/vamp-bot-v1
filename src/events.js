@@ -1,3 +1,7 @@
+import { greet } from './greetings.js'
+import { assignRoles, rememberRoles } from './autoroles.js'
+import { roleClick, roleReaction } from './role-controls.js'
+import { autoPublish } from './announcements.js'
 import { confessionForm } from './community.js'
 import { earn } from './levels.js'
 import { boardReaction, reminders, bump } from './community-events.js'
@@ -10,14 +14,15 @@ import {
   Events,
   PermissionFlagsBits as P,
   MessageFlags,
+  MessageType,
   ChannelType,
 } from 'discord.js'
 import { commands, parsePrefix, parseSlash } from './commands.js'
 import { run } from './dispatch.js'
-import { textChannel, live, safeRole } from './permissions.js'
+import { textChannel, live } from './permissions.js'
 import { state } from './db.js'
 import { safe, UserError, check } from './config.js'
-import { log, card, render } from './common.js'
+import { log } from './common.js'
 import { click, manageTicket } from './tickets.js'
 import { enter, publish } from './draws.js'
 import { onVoice, recoverRooms } from './voice.js'
@@ -58,6 +63,10 @@ export async function interact(ctx, i) {
     })
   const kind = i.customId.slice(2)
   check(i.message.author.id === g.client.user.id, 'Invalid control.')
+  if (i.isStringSelectMenu() && kind === 'rd')
+    return roleClick(ctx, i.message.id, 'dropdown', i.values[0])
+  if (i.isButton() && kind.startsWith('rb:'))
+    return roleClick(ctx, i.message.id, 'button', kind.slice(3))
   if (i.isStringSelectMenu() && kind === 'ticket')
     return click(ctx, i.message.id, kind, i.values[0])
   if (i.isButton()) {
@@ -76,6 +85,7 @@ function payload(result) {
       ? { content: result }
       : {
           content: result.text,
+          files: result.files,
           embeds: result.embeds,
           components: result.components,
         }
@@ -200,37 +210,25 @@ async function message(db, conf, msg) {
     await ch.send({ content: errorText(e), allowedMentions: safe })
   }
 }
-async function memberEvent(db, m, joined) {
+export async function memberEvent(db, m, joined) {
   const g = m.guild
+  const st = await state(db, g.id)
+  if (joined) await assignRoles(db, m, st).catch(warn)
   if (m.user.bot) return
-  const st = await state(db, g.id),
-    s = st.s
-  const k = joined ? 'welcome' : 'goodbye',
-    c = g.channels.cache.get(s[k])
-  if (joined && s.raid && count('raid:' + g.id, 15000) === 8)
+  if (joined && st.s.raid && count('raid:' + g.id, 15000) === 8)
     await log(
       db,
       g,
-      s,
+      st.s,
       m.id,
       'Raid alert: 8 joins in 15 seconds. Review new accounts.',
     )
-  if (joined && s.autorole && st.auto_author) {
-    try {
-      const r = g.roles.cache.get(s.autorole)
-      safeRole(g, r, await live(g, st.auto_author))
-      await m.roles.add(r)
-    } catch {
-      await log(db, g, s, m.id, 'Autorole skipped: check permissions.')
-    }
-  }
-  if (textChannel(c))
-    await c.send({
-      embeds: [
-        card(s, joined ? 'Welcome' : 'Goodbye', render(s[k + 'Text'], g, m)),
-      ],
-      allowedMentions: safe,
-    })
+  await greet(db, st, m, joined ? 'welcome' : 'goodbye')
+}
+async function boost(db, m) {
+  if (!m || m.user.bot || count('boost:' + m.guild.id + ':' + m.id, 20000) > 1)
+    return
+  await greet(db, await state(db, m.guild.id), m, 'boosts')
 }
 export function wire(client, db, conf) {
   const handle = (event, fn) =>
@@ -239,7 +237,21 @@ export function wire(client, db, conf) {
         .then(() => fn(...args))
         .catch(warn),
     )
-  handle(Events.MessageCreate, (msg) => message(db, conf, msg))
+  handle(Events.MessageCreate, async (msg) => {
+    if (
+      msg.guild &&
+      [
+        MessageType.GuildBoost,
+        MessageType.GuildBoostTier1,
+        MessageType.GuildBoostTier2,
+        MessageType.GuildBoostTier3,
+      ].includes(msg.type)
+    )
+      return boost(db, msg.member)
+    if (msg.channel?.type === ChannelType.GuildAnnouncement)
+      return autoPublish(db, msg)
+    return message(db, conf, msg)
+  })
   handle(Events.GuildMemberAdd, async (m) => {
     await enforceMember(db, m, true).catch(warn)
     await memberEvent(db, m, true)
@@ -247,6 +259,12 @@ export function wire(client, db, conf) {
   handle(Events.GuildBanRemove, (ban) => banRemoved(db, ban))
   handle(Events.ThreadUpdate, (old, c) => threadUpdated(db, old, c))
   handle(Events.ChannelCreate, (c) => newChannel(db, c))
+  handle(Events.MessageReactionAdd, (reaction, u) =>
+    roleReaction(db, reaction, u, true),
+  )
+  handle(Events.MessageReactionRemove, (reaction, u) =>
+    roleReaction(db, reaction, u, false),
+  )
   handle(Events.MessageReactionAdd, (reaction, u) =>
     boardReaction(db, reaction, u),
   )
@@ -259,6 +277,7 @@ export function wire(client, db, conf) {
     ),
   )
   handle(Events.GuildMemberRemove, async (m) => {
+    await rememberRoles(db, m).catch(warn)
     await db.query(
       'DELETE FROM community_birthdays WHERE guild=$1 AND uid=$2',
       [m.guild.id, m.id],
@@ -267,6 +286,9 @@ export function wire(client, db, conf) {
     await memberEvent(db, m, false)
   })
   handle(Events.GuildMemberUpdate, async (old, m) => {
+    if (old.pending && !m.pending)
+      await assignRoles(db, m, await state(db, m.guild.id)).catch(warn)
+    if (!old.premiumSince && m.premiumSince) await boost(db, m).catch(warn)
     if (old.nickname !== m.nickname) await enforceMember(db, m, false)
     if (!m.permissions.has(P.ManageGuild)) await removeLink(db, m)
   })
@@ -281,6 +303,8 @@ export function wire(client, db, conf) {
       'mod_schedules',
       'mod_overwrites',
       'community_posts',
+      'auto_role_controls',
+      'announcement_publishers',
     ])
       await db.query(
         'DELETE FROM ' + table + ' WHERE guild=$1 AND channel=$2',
@@ -294,6 +318,11 @@ export function wire(client, db, conf) {
     stop(g.id)
   })
   handle(Events.MessageDelete, async (msg) => {
+    if (msg.guildId)
+      await db.query(
+        'DELETE FROM auto_role_controls WHERE guild=$1 AND message=$2',
+        [msg.guildId, msg.id],
+      )
     if (msg.guildId && msg.author?.id === client.user.id) {
       await db.query(
         'DELETE FROM community_posts WHERE guild=$1 AND message=$2',
@@ -442,6 +471,9 @@ export function wire(client, db, conf) {
   async function hourly() {
     await db.query(
       "DELETE FROM mod_pins WHERE created<now()-interval '30 days'",
+    )
+    await db.query(
+      "DELETE FROM auto_role_restore WHERE recorded<now()-interval '90 days'",
     )
     await db.query('DELETE FROM sessions WHERE expires<now()')
     await db.query("DELETE FROM audit WHERE created<now()-interval '30 days'")

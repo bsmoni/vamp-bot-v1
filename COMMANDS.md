@@ -2,18 +2,36 @@
 
 Use @Vamp followed by a command, or use / with Discord options, or replace it with the server prefix (default comma) and give arguments in order. Angle brackets are required, square brackets are optional. Use mentions or IDs for member/role/channel options. Use spaces inside a final text argument. For example: `,vm name Midnight Lounge`, `,vm permit @member`, `,vm limit 5`, `,jtc setup`.
 
-**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Use slash commands for private moderation. See [Community](COMMUNITY.md) and [Moderation setup and safeguards](MODERATION.md).
+**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Use slash commands for private moderation. See [Welcome, autoroles and announcements](ONBOARDING.md), [Community](COMMUNITY.md) and [Moderation setup and safeguards](MODERATION.md).
 
 ## Quick aliases for comma commands
 
-`,bday` → `,birthday` · `,tag` → `,tags` · `,setxp` → `,levels-setxp` · `,removexp` → `,levels-removexp` · `,setlevel` → `,levels-setlevel` · `,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
+`,announcement` → `,announce` · `,announcements` → `,announce` · `,autoroles` → `,autorole` · `,bday` → `,birthday` · `,tag` → `,tags` · `,setxp` → `,levels-setxp` · `,removexp` → `,levels-removexp` · `,setlevel` → `,levels-setlevel` · `,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
 
 ## Commands
 
 - `/8ball <question>` — Ask a question
 - `/about [args]` — Learn about Vamp
-- `/autorole add <role>` — Assign a safe role to new members
-- `/autorole remove` — Stop automatic role assignment
+- `/announce <channel> <text> [title] [publish] [preview]` — Post an announcement without mass mentions
+- `/automation publisher add <channel>` — Automatically publish staff posts in an announcement channel
+- `/automation publisher remove <channel>` — Stop publishing in an announcement channel
+- `/automation publisher menu` — View configured announcement channels
+- `/autorole add <role> [audience]` — Assign a safe role on join
+- `/autorole remove [role] [audience]` — Remove a join role or clear all join roles
+- `/autorole menu` — View join roles and their audiences
+- `/autorole stickyrole add <role>` — Restore this role for members who left with it
+- `/autorole stickyrole remove <role>` — Stop restoring this role on rejoin
+- `/autorole stickyrole menu` — List roles that return on rejoin
+- `/autorole reactionrole add <message> <emoji> <role> [channel]` — Add a reaction role to a message
+- `/autorole reactionrole remove <message> <emoji> [channel]` — Remove a reaction role from a message
+- `/autorole reactionrole menu` — List reaction roles in visible channels
+- `/autorole buttonrole add <role> [message] [channel]` — Create a Vamp role button or extend a button panel
+- `/autorole buttonrole remove <message> <role>` — Remove a role button from a panel
+- `/autorole buttonrole menu` — List button panels in visible channels
+- `/autorole dropdownrole create <channel> <role>` — Post a role dropdown in a text channel
+- `/autorole dropdownrole add <message> <role>` — Add a role to a Vamp dropdown
+- `/autorole dropdownrole remove <message> <role>` — Remove a role from a Vamp dropdown
+- `/autorole dropdownrole menu` — List role dropdowns in visible channels
 - `/avatar [user]` — Show an avatar
 - `/balance [user]` — Show server coins
 - `/ban <user> [reason] [duration] [type] [delete_messages] [silent]` — Ban a member or ID, optionally with an expiry
@@ -81,10 +99,25 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/config alias add <shortcut> <command>` — Add a shortcut to a built-in command
 - `/config alias remove <shortcut>` — Remove a server shortcut
 - `/config alias menu` — List server shortcuts
-- `/config welcome add <channel> [text]` — Choose a welcome channel and optional message
-- `/config welcome remove` — Turn off welcome messages
-- `/config goodbye add <channel> [text]` — Choose a goodbye channel and optional message
-- `/config goodbye remove` — Turn off goodbye messages
+- `/config welcome add <channel> [style] [self_destruct] [pingable] [text]` — Set a welcome message for a channel
+- `/config welcome remove [channel]` — Turn off welcome messages in one channel or all channels
+- `/config welcome menu` — List welcome messages by channel
+- `/config welcome view [channel]` — View the saved welcome template
+- `/config welcome preview [channel]` — Preview a welcome message without posting or pinging
+- `/config welcome variables` — List placeholders for welcome messages
+- `/config welcome dm <setting> [text]` — Configure an optional private greeting
+- `/config goodbye add <channel> [style] [self_destruct] [text]` — Set a goodbye message for a channel
+- `/config goodbye remove [channel]` — Turn off goodbye messages in one channel or all channels
+- `/config goodbye menu` — List goodbye messages by channel
+- `/config goodbye view [channel]` — View the saved goodbye template
+- `/config goodbye preview [channel]` — Preview a goodbye message without posting or pinging
+- `/config goodbye variables` — List placeholders for goodbye messages
+- `/config boosts add <channel> [style] [self_destruct] [text]` — Set a boosts message for a channel
+- `/config boosts remove [channel]` — Turn off boosts messages in one channel or all channels
+- `/config boosts menu` — List boosts messages by channel
+- `/config boosts view [channel]` — View the saved boosts template
+- `/config boosts preview [channel]` — Preview a boosts message without posting or pinging
+- `/config boosts variables` — List placeholders for boosts messages
 - `/custom <name> <reply>` — Create or update a custom reply
 - `/customs` — List server commands
 - `/daily` — Claim 100 coins every 24 hours
@@ -108,7 +141,7 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/giveaways start <duration> <winners> <prize>` — Start a giveaway with one or more winners
 - `/giveaways end <message>` — End a giveaway early
 - `/giveaways reroll <message>` — Draw a different winner
-- `/goodbye <channel> [text]` — Choose a goodbye channel and optional message
+- `/goodbye <channel> [style] [self_destruct] [text]` — Set a goodbye message for a channel
 - `/help [command]` — Browse commands or look up one command
 - `/history [user] [command] [page]` — Review moderation cases for this server
 - `/inventory` — View your collectibles
@@ -259,7 +292,7 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/warn add <user> [reason] [silent]` — Issue a warning and notify the member
 - `/warn list <user>` — Review a member’s warnings
 - `/warnings <user>` — Review a member’s warnings
-- `/welcome <channel> [text]` — Choose a welcome channel and optional message
+- `/welcome <channel> [style] [self_destruct] [pingable] [text]` — Set a welcome message for a channel
 - `/work` — Earn 25 coins each hour
 
 ## Additional moderation prefix commands
@@ -345,4 +378,4 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 
 ## Coverage
 
-Vamp registers 98 top-level slash commands and 251 complete slash paths. The 294 built-in command keys include prefix-only commands and exclude aliases and server replies. See [Community](COMMUNITY.md) for the 45 Community paths and their limitations. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.
+Vamp registers 100 top-level slash commands and 284 complete slash paths. The 328 built-in command keys include prefix-only commands and exclude aliases and server replies. See [Community](COMMUNITY.md) for the 45 Community paths and their limitations. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.

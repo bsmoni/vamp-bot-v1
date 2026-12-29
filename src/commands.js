@@ -1,4 +1,11 @@
 import {
+  autoGroup,
+  greetingGroups,
+  publisherGroup,
+  onboardingSpecs,
+  onboardingNames,
+} from './onboarding-specs.js'
+import {
   communitySpecs,
   communityGroups,
   communityNames,
@@ -234,6 +241,9 @@ group('Voice', [
   ]),
 ])
 export const shortcuts = {
+  announcement: 'announce',
+  announcements: 'announce',
+  autoroles: 'autorole',
   bday: 'birthday',
   tag: 'tags',
   setxp: 'levels-setxp',
@@ -306,12 +316,12 @@ export const groups = {
     resume: 'resume',
     stop: 'stop',
   },
-  autorole: { add: 'autorole', remove: 'noautorole' },
+  autorole: autoGroup,
+  automation: publisherGroup,
   config: {
     setup: 'setup',
     alias: { add: 'alias-add', remove: 'alias-remove', menu: 'alias-menu' },
-    welcome: { add: 'welcome', remove: 'nowelcome' },
-    goodbye: { add: 'goodbye', remove: 'nogoodbye' },
+    ...greetingGroups,
   },
   logs: { message: 'logs' },
 }
@@ -331,30 +341,7 @@ group('Setup', [
     true,
   ],
   ['alias-menu', 'List server shortcuts', [], admin, true],
-  [
-    'autorole',
-    'Assign a safe role to new members',
-    ['role:Role'],
-    'ManageRoles',
-    true,
-  ],
-  ['noautorole', 'Stop automatic role assignment', [], admin, true],
-  [
-    'welcome',
-    'Choose a welcome channel and optional message',
-    ['channel:Text channel', '?text:Welcome message'],
-    admin,
-    true,
-  ],
-  ['nowelcome', 'Turn off welcome messages', [], admin, true],
-  [
-    'goodbye',
-    'Choose a goodbye channel and optional message',
-    ['channel:Text channel', '?text:Goodbye message'],
-    admin,
-    true,
-  ],
-  ['nogoodbye', 'Turn off goodbye messages', [], admin, true],
+  ...onboardingSpecs,
   [
     'logs',
     'Set a private event log channel',
@@ -385,6 +372,54 @@ export function resolve(key, parts) {
     ) {
       parts.splice(0, count)
       return { key: route }
+    }
+  }
+  if (
+    ['reactionrole', 'buttonrole', 'dropdownrole', 'publisher'].includes(key)
+  ) {
+    parts.unshift(key)
+    key = key === 'publisher' ? 'automation' : 'autorole'
+  }
+  if (key === 'autorole') {
+    if (!parts.length) parts.push('menu')
+    if (parts[0]?.toLowerCase() === 'reset') {
+      parts.shift()
+      return { key: 'autorole-reset' }
+    }
+    if (
+      !has(autoGroup, parts[0]?.toLowerCase()) &&
+      /^<@&\d+>$|^\d{17,20}$/.test(parts[0])
+    )
+      parts.unshift('add')
+    if (parts[0]?.toLowerCase() === 'list') parts[0] = 'menu'
+    if (
+      has(autoGroup, parts[0]?.toLowerCase()) &&
+      typeof autoGroup[parts[0].toLowerCase()] === 'object'
+    ) {
+      if (parts.length === 1) parts.push('menu')
+      if (parts[1]?.toLowerCase() === 'list') parts[1] = 'menu'
+    }
+  }
+  if (
+    key === 'automation' &&
+    parts[0]?.toLowerCase() === 'publisher' &&
+    (!parts[1] || parts[1].toLowerCase() === 'list')
+  )
+    parts[1] = 'menu'
+  if (
+    key === 'welcome' &&
+    ['card', 'text', 'embed'].includes(parts[0]?.toLowerCase())
+  ) {
+    const style = parts.shift()
+    parts.splice(1, 0, style)
+  }
+  if (has(greetingGroups, key)) {
+    if (!parts.length) parts.push('menu')
+    if (parts[0]?.toLowerCase() === 'test') parts[0] = 'preview'
+    if (parts[0]?.toLowerCase() === 'list') parts[0] = 'menu'
+    if (has(greetingGroups[key], parts[0]?.toLowerCase())) {
+      parts.unshift(key)
+      key = 'config'
     }
   }
   if (key === 'starboard' || key === 'clownboard') {
@@ -442,16 +477,35 @@ function addOptions(b, args) {
       if (a.type === 'Integer') o.setMinValue(a.min).setMaxValue(a.max)
       if (a.key === 'setting' && a.desc === 'On or Off')
         o.addChoices({ name: 'On', value: 'on' }, { name: 'Off', value: 'off' })
-      if (a.type === 'Channel') o.addChannelTypes(a.key === 'voice' ? 2 : 0)
+      if (a.key === 'style')
+        o.addChoices(
+          ...['card', 'embed', 'text'].map((value) => ({ name: value, value })),
+        )
+      if (a.key === 'audience')
+        o.addChoices(
+          { name: 'Members', value: 'members' },
+          { name: 'Bots', value: 'bots' },
+        )
+      if (['pingable', 'publish', 'preview'].includes(a.key))
+        o.addChoices({ name: 'On', value: 'on' }, { name: 'Off', value: 'off' })
+      if (a.type === 'Channel')
+        o.addChannelTypes(
+          a.key === 'voice' ? 2 : a.desc === 'Announcement channel' ? 5 : 0,
+          ...(a.desc === 'Text or announcement channel' ? [5] : []),
+        )
       if (a.type === 'String')
         o.setMaxLength(
-          a.key === 'reply'
-            ? 1500
-            : a.key === 'reason'
-              ? 300
-              : a.key === 'text'
+          a.desc === 'Message with placeholders'
+            ? 400
+            : a.key === 'title' && a.desc === 'Heading for the embed'
+              ? 150
+              : a.key === 'reply'
                 ? 1500
-                : 300,
+                : a.key === 'reason'
+                  ? 300
+                  : a.key === 'text'
+                    ? 1500
+                    : 300,
         )
       return o
     })
@@ -498,6 +552,8 @@ export function slash() {
     .filter(
       (c) =>
         !groupedOnly.has(c.key) &&
+        (!onboardingNames.has(c.key) ||
+          ['announce', 'welcome', 'goodbye'].includes(c.key)) &&
         (!communityNames.has(c.key) || c.key === 'confess') &&
         !c.key.startsWith('vm-') &&
         (!modPaths.has(c.key) || directModeration.has(c.key)),
@@ -522,7 +578,9 @@ export function slash() {
         .flatMap((v) => (typeof v === 'string' ? [v] : Object.values(v)))
         .map((v) => commands.get(v).perm),
     )
-    if (permissions.size === 1 && [...permissions][0])
+    if (name === 'autorole')
+      b.setDefaultMemberPermissions(P.ManageGuild | P.ManageRoles)
+    else if (permissions.size === 1 && [...permissions][0])
       b.setDefaultMemberPermissions(P[[...permissions][0]])
     for (const [key, v] of Object.entries(sub)) {
       if (typeof v === 'object')
@@ -552,7 +610,12 @@ export function slash() {
 export function usage(c, p) {
   return (
     p +
-    (modPaths.get(c.key) || communityNames.get(c.key) || c.key)
+    (
+      modPaths.get(c.key) ||
+      communityNames.get(c.key) ||
+      onboardingNames.get(c.key) ||
+      c.key
+    )
       .replace(/^vm-/, 'voicemaster ')
       .replace(/^alias-/, 'config alias ')
       .replace(/^queue-/, 'queue ')
@@ -584,6 +647,56 @@ export function parsePrefix(input, p) {
   if (!c) return { key, args: { args: words.join(' ') } }
   const args = {},
     list = c.args
+  if (['welcome', 'goodbye', 'boosts'].includes(key)) {
+    const channel = words.shift()
+    if (channel) args.channel = channel.replace(/^<#(\d+)>$/, '$1')
+    check(
+      id.safeParse(args.channel).success,
+      'Mention a channel or use its ID.',
+    )
+    if (['card', 'embed', 'text'].includes(words[0]?.toLowerCase()))
+      args.style = words.shift().toLowerCase()
+    if (/^\d{1,2}$/.test(words[0] || '')) {
+      args.self_destruct = +words.shift()
+      check(args.self_destruct <= 60, 'Use 0–60 seconds.')
+    }
+    if (key === 'welcome' && ['on', 'off'].includes(words[0]?.toLowerCase()))
+      args.pingable = words.shift().toLowerCase()
+    if (words.length) args.text = words.join(' ')
+    check(!args.text || args.text.length <= 400, 'Use up to 400 characters.')
+    return { key, args }
+  }
+  if (key === 'announce') {
+    if (words[0]?.toLowerCase() === 'preview') {
+      args.preview = 'on'
+      words.shift()
+    }
+    if (words[0]?.toLowerCase() === 'publish') {
+      args.publish = 'on'
+      words.shift()
+    }
+    const dest = words.shift()?.replace(/^<#(\d+)>$/, '$1')
+    check(id.safeParse(dest).success, 'Mention a channel or use its ID.')
+    args.channel = dest
+    const raw = words.join(' ').split(' | ')
+    if (raw.length > 1) args.title = raw.shift()
+    args.text = raw.join(' | ')
+    check(
+      args.text &&
+        args.text.length <= 1500 &&
+        (!args.title || args.title.length <= 150),
+      'Use up to 1,500 characters and an optional title (150 characters).',
+    )
+    return { key, args }
+  }
+  if (
+    key === 'auto-button-add' &&
+    words[1]?.startsWith('<@&') &&
+    !words[0]?.startsWith('<@&')
+  )
+    [words[0], words[1]] = [words[1], words[0]]
+  if (key === 'auto-button-add' && words[1]?.startsWith('<#'))
+    words.splice(1, 0, '-')
   if (key === 'confess') return { key, args }
   if (key === 'giveaways-start' && !/^\d+$/.test(words[1] || ''))
     words.splice(1, 0, '1')
@@ -757,6 +870,9 @@ export function validated(name, body) {
       !has(groups, out.data.name) &&
       !has(shortcuts, out.data.name) &&
       !modReserved.has(out.data.name) &&
+      !['publisher', 'reactionrole', 'buttonrole', 'dropdownrole'].includes(
+        out.data.name,
+      ) &&
       out.data.name !== 'config-alias',
     'That name is reserved by Vamp.',
   )

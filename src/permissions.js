@@ -75,6 +75,15 @@ export function safeRole(g, role, actor) {
     'Roles with channel-specific grants cannot be self-assigned.',
   )
 }
+export async function roleActor(g, role, uid) {
+  const actor = await live(g, uid)
+  check(
+    actor?.permissions.has(P.ManageGuild),
+    'The configuring member no longer has Manage Server.',
+  )
+  safeRole(g, role, actor)
+  return actor
+}
 export function verifySettings(g, m, s, old = {}) {
   check(staff(m), 'Manage Server is required.')
   const me = g.members.me

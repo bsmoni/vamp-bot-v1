@@ -1,3 +1,7 @@
+import { onboardingNames } from './onboarding-specs.js'
+import { greetings } from './greetings.js'
+import { autoroles } from './autoroles.js'
+import { announcements } from './announcements.js'
 import { community } from './community.js'
 import { communityNames } from './community-specs.js'
 import { manageAlias } from './aliases.js'
@@ -45,6 +49,17 @@ export async function run(ctx) {
   if (key === 'help') {
     if (a.command) {
       const category = a.command.toLowerCase().replace(/^[^a-z0-9]+/i, '')
+      if (
+        ['onboarding', 'welcome', 'autorole', 'announcements'].includes(
+          category,
+        )
+      )
+        return (
+          'Welcome, roles and announcements • ' +
+          s.prefix +
+          'help <command> for usage\n' +
+          [...onboardingNames.values()].join(' · ')
+        )
       if (category === 'community')
         return (
           'Community • ' +
@@ -85,11 +100,19 @@ export async function run(ctx) {
     const sections = {}
     for (const c of commands.values()) {
       if (c.category === 'Moderation' || c.key.startsWith('vm-')) continue
+      if (
+        onboardingNames.has(c.key) &&
+        !['announce', 'autorole', 'welcome', 'goodbye', 'boosts'].includes(
+          c.key,
+        )
+      )
+        continue
       if (communityNames.has(c.key) && c.key !== 'confess') continue
       ;(sections[c.category] ??= []).push(
         c.key + (premiumKeys.includes(c.key) ? '★' : ''),
       )
     }
+    sections.Setup.push('automation publisher', 'help onboarding')
     sections.Community.push(
       'confessions',
       'birthday',
@@ -334,21 +357,15 @@ export async function run(ctx) {
   }
   if (cmd.category === 'Moderation') return moderate(ctx)
   if (key.startsWith('alias-')) return manageAlias(ctx)
-  if (cmd.category === 'Setup') {
-    const patch =
-      key === 'autorole'
-        ? { autorole: a.role }
-        : key === 'noautorole'
-          ? { autorole: '' }
-          : key === 'logs'
-            ? { log: a.channel }
-            : key.startsWith('no')
-              ? { [key.slice(2)]: '' }
-              : {
-                  [key]: a.channel,
-                  ...(a.text ? { [key + 'Text']: a.text } : {}),
-                }
-    await update(ctx, patch)
+  if (onboardingNames.has(key)) {
+    if (key === 'announce' || key.startsWith('publisher-'))
+      return announcements(ctx)
+    if (key.includes('autorole') || key.startsWith('auto-'))
+      return autoroles(ctx)
+    return greetings(ctx)
+  }
+  if (key === 'logs') {
+    await update(ctx, { log: a.channel })
     return 'Settings saved.'
   }
   if (key === 'room')

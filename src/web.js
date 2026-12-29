@@ -284,6 +284,11 @@ export function web(client, db, conf) {
             data.settings.footer === st.s.footer,
           'Premium is required for custom styles.',
         )
+      check(
+        JSON.stringify(data.settings.greetingRoutes) ===
+          JSON.stringify(st.s.greetingRoutes),
+        'Edit extra greeting channels using /config in Discord.',
+      )
       await update(ctx, data.settings)
     } else if (action === 'custom' || action === 'delete') {
       const c = validated(

@@ -183,13 +183,33 @@ const tabs = {
     () =>
       settings(
         'Server settings',
-        'Use {user} and {server} in welcome and goodbye messages.',
+        'Use {user}, {server} and {server.memberCount}. Use /config welcome menu for extra channels and /autorole menu for all join roles.',
         {
           prefix: ['Prefix', input(s().prefix, 8)],
           autorole: ['New member role', select(g.roles, s().autorole)],
           welcome: ['Welcome channel', channel(0, s().welcome)],
           goodbye: ['Goodbye channel', channel(0, s().goodbye)],
           welcomeText: ['Welcome message', area(s().welcomeText)],
+          welcomeStyle: [
+            'Welcome style',
+            el(
+              'select',
+              {},
+              ...['card', 'embed', 'text'].map((value) =>
+                el(
+                  'option',
+                  { value, selected: s().welcomeStyle === value },
+                  value,
+                ),
+              ),
+            ),
+          ],
+          welcomePing: [
+            'Notify the joining member when using {user} or {user.mention}',
+            toggle('welcomePing'),
+          ],
+          welcomeDM: ['Send a private greeting on join', toggle('welcomeDM')],
+          welcomeDMText: ['Private greeting', area(s().welcomeDMText)],
           goodbyeText: ['Goodbye message', area(s().goodbyeText)],
           log: ['Private log and transcript channel', channel(0, s().log)],
           suggestions: ['Suggestion channel', channel(0, s().suggestions)],

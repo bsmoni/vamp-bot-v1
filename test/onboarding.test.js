@@ -1,0 +1,440 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import {
+  PermissionFlagsBits as P,
+  PermissionsBitField,
+  Collection,
+  ChannelType,
+  MessageType,
+} from 'discord.js'
+import { slash, parsePrefix, parseSlash, commands } from '../src/commands.js'
+import { run } from '../src/dispatch.js'
+import { openDB, state } from '../src/db.js'
+import { interact, memberEvent } from '../src/events.js'
+import { assignRoles, rememberRoles } from '../src/autoroles.js'
+import { roleReaction, roleClick } from '../src/role-controls.js'
+import { autoPublish } from '../src/announcements.js'
+import { greetingText, routes } from '../src/greetings.js'
+import { safe } from '../src/config.js'
+import sharp from 'sharp'
+const id = (n) => String(900000000000000000n + BigInt(n))
+const user = id(3),
+  actor = id(2),
+  guild = id(1),
+  bot = id(4)
+const all = new PermissionsBitField(P.Administrator)
+const no = new PermissionsBitField(0n)
+function fixture(db, st, gid = guild) {
+  const g = {
+    memberCount: 72,
+    id: gid,
+    available: true,
+    ownerId: actor,
+    name: 'Test server',
+    client: { user: { id: bot } },
+    channels: { cache: new Collection() },
+    roles: { cache: new Collection() },
+    members: { cache: new Collection() },
+  }
+  const make = (id, rank) => ({
+    id,
+    guild: g,
+    user: { id, bot: false, username: 'moni' },
+    displayName: 'Moni',
+    roles: {
+      highest: { rank, comparePositionTo: (r) => rank - r.rank },
+      cache: new Collection(),
+    },
+    permissions: new PermissionsBitField([P.ViewChannel]),
+    send: async () => true,
+    moderatable: true,
+    manageable: true,
+    kickable: true,
+    bannable: true,
+    voice: {},
+  })
+  const m = make(actor, 10)
+  m.permissions = all
+  const me = make(bot, 9)
+  me.permissions = all
+  const victim = make(user, 1)
+  victim.roles.add = async (r) => victim.roles.cache.set(r.id, r)
+  victim.roles.remove = async (r) => victim.roles.cache.delete(r.id)
+  g.members.me = me
+  for (const u of [m, me, victim]) g.members.cache.set(u.id, u)
+  g.members.fetch = async ({ user }) => g.members.cache.get(user)
+  const ch = {
+    id: id(5),
+    guild: g,
+    type: ChannelType.GuildText,
+    permissionsFor: (u) => u.permissions,
+    permissionOverwrites: { cache: new Collection() },
+  }
+  g.channels.cache.set(ch.id, ch)
+  const everyone = {
+    id: gid,
+    permissions: new PermissionsBitField([P.ViewChannel, P.SendMessages]),
+  }
+  g.roles.cache.set(gid, everyone)
+  g.roles.everyone = everyone
+  const sent = []
+  const posts = new Collection()
+  let next = 100
+  ch.messages = { fetch: async (mid) => posts.get(mid) }
+  ch.send = async (payload) => {
+    const mid = id(next++)
+    const msg = {
+      id: mid,
+      guild: g,
+      channel: ch,
+      channelId: ch.id,
+      author: me.user,
+      url: 'https://discord.com/channels/' + g.id + '/' + ch.id + '/' + mid,
+      payload,
+      react: async (emoji) => sent.push(emoji),
+      edit: async (data) => {
+        msg.payload = data
+      },
+      delete: async () => posts.delete(mid),
+      reply: async (data) => ch.send(data),
+    }
+    posts.set(mid, msg)
+    sent.push(msg)
+    return msg
+  }
+  const role = (n, permissions = no) => {
+    const r = {
+      id: id(n),
+      name: 'Member ' + n,
+      editable: true,
+      managed: false,
+      permissions,
+      rank: 2,
+    }
+    g.roles.cache.set(r.id, r)
+    return r
+  }
+  return {
+    role,
+    posts,
+    sent,
+    g,
+    m,
+    me,
+    victim,
+    ch,
+    db,
+    st,
+    exec: (input, who = m) =>
+      state(db, g.id).then((st) =>
+        run({ g, m: who, ch, db, st, ...parsePrefix(',' + input, ',') }),
+      ),
+  }
+}
+const dbTest = process.env.TEST_DATABASE_URL ? test : test.skip
+async function scope(t) {
+  const url = new URL(process.env.TEST_DATABASE_URL)
+  const schema = 'onboarding_' + randomUUID().replaceAll('-', '')
+  const base = await openDB(url.href)
+  await base.query('CREATE SCHEMA ' + schema)
+  url.searchParams.set('options', '-c search_path=' + schema)
+  const db = await openDB(url.href)
+  t.after(async () => {
+    await db.end()
+    await base.query('DROP SCHEMA ' + schema + ' CASCADE')
+    await base.end()
+  })
+  const st = await state(db, guild)
+  const other = await state(db, id(22))
+  return { db, ctx: fixture(db, st), other: fixture(db, other, id(22)) }
+}
+test('All 16 autorole paths resolve consistently via Slash, comma and custom prefixes', () => {
+  const root = slash().find((c) => c.name === 'autorole')
+  const paths = []
+  function walk(nodes, path = []) {
+    for (const n of nodes) {
+      const full = [...path, n.name]
+      if (n.type === 2) {
+        walk(n.options, full)
+        continue
+      }
+      paths.push(full.join(' '))
+      const opts = {
+        getSubcommand: () => n.name,
+        getSubcommandGroup: () => path[0],
+        getRole: () => ({ id: user }),
+        getChannel: () => ({ id: user }),
+        getString: () => user,
+      }
+      const result = parseSlash({ commandName: root.name, options: opts })
+      const args = commands
+        .get(result.key)
+        .args.filter((a) => !a.optional)
+        .map(() => user)
+      for (const p of [',', '!'])
+        assert.equal(
+          parsePrefix(p + ['autorole', ...full, ...args].join(' '), p).key,
+          result.key,
+        )
+    }
+  }
+  walk(root.options)
+  assert.equal(paths.length, 16)
+  assert.equal(parsePrefix(',autorole list', ',').key, 'autorole-menu')
+  assert.equal(
+    parsePrefix(',buttonrole add ' + user, ',').key,
+    'auto-button-add',
+  )
+  assert.equal(parsePrefix(',config boosts menu', ',').key, 'boosts-menu')
+  assert.equal(parsePrefix(',welcome test', ',').key, 'welcome-preview')
+  assert.equal(
+    parsePrefix(',welcome ' + user + ' Glad to see you!', ',').args.text,
+    'Glad to see you!',
+  )
+  assert.equal(
+    parsePrefix(',welcome add ' + user + ' card 30 on Hello {user}', ',').args
+      .self_destruct,
+    30,
+  )
+  assert.equal(
+    parsePrefix(',welcome add ' + user + ' See you in chat!', ',').args.text,
+    'See you in chat!',
+  )
+  assert.equal(
+    parsePrefix(',announcement ' + user + ' News | Welcome!', ',').args.title,
+    'News',
+  )
+  assert.equal(
+    parsePrefix(',stickyrole add ' + user + ' ' + actor, ',').key,
+    'stickyrole-add',
+  )
+})
+test('Placeholders are single-pass, and names cannot inject pings', () => {
+  const result = greetingText(
+    '{user.name} {server.name} {server.memberCount}',
+    { name: 'Team @everyone', memberCount: 7 },
+    { user: { username: 'Me' }, displayName: '{server} @here' },
+  )
+  assert.match(result, /^\{server\}/)
+  assert.doesNotMatch(result, /@everyone|@here/)
+  assert.match(result, /7$/)
+})
+dbTest(
+  'Preview renders a PNG but does not post or ping. DM failure does not block other welcome channels',
+  async (t) => {
+    const { ctx, other, db } = await scope(t)
+    const { g, ch, victim } = ctx
+    const extra = { ...ch, id: id(45) }
+    g.channels.cache.set(extra.id, extra)
+    await ctx.exec(
+      'welcome add ' + ch.id + ' card 0 on Meet {user} in {server}!',
+    )
+    await ctx.exec(
+      'welcome add ' +
+        extra.id +
+        ' text Welcome {user.name} - {server.memberCount}',
+    )
+    await ctx.exec('config welcome dm on Hi {user.username}')
+    const preview = await ctx.exec('welcome preview ' + ch.id)
+    assert.equal(ctx.posts.size, 0)
+    assert.doesNotMatch(preview.text, /<@/)
+    assert.equal(
+      (await sharp(preview.files[0].attachment).metadata()).format,
+      'png',
+    )
+    let dm
+    victim.send = async (payload) => {
+      dm = payload
+      throw Error('DMs disabled')
+    }
+    await memberEvent(db, victim, true)
+    assert.equal(dm.content, 'Hi moni')
+    assert.deepEqual(dm.allowedMentions, safe)
+    assert.equal(ctx.posts.size, 2)
+    const welcome = ctx.sent.find((x) => x.payload.files)
+    assert.deepEqual(welcome.payload.allowedMentions.users, [user])
+    assert.match(
+      ctx.sent.find((x) => !x.payload.files).payload.content,
+      /Moni - 72/,
+    )
+    assert.doesNotMatch(await other.exec('welcome list'), new RegExp(ch.id))
+    await ctx.exec('welcome remove ' + extra.id)
+    assert.equal(routes((await state(db, guild)).s, 'welcome').length, 1)
+    await ctx.exec('goodbye add ' + ch.id + ' text Left: {user}')
+    await memberEvent(db, victim, false)
+    assert.equal(ctx.posts.last().payload.content, 'Left: Moni')
+    await ctx.exec('boosts add ' + ch.id + ' text Thanks {user}!')
+    assert.equal(routes((await state(db, guild)).s, 'boosts').length, 1)
+    await assert.rejects(ctx.exec('welcome dm off', victim), /ManageGuild/)
+  },
+)
+
+dbTest(
+  'Join roles remain isolated; pending members wait, and only eligible roles return',
+  async (t) => {
+    const { db, ctx, other } = await scope(t)
+    const r = ctx.role(11),
+      alt = ctx.role(12),
+      sticky = ctx.role(13),
+      botRole = ctx.role(14),
+      danger = ctx.role(15, all)
+    const { victim } = ctx
+    await assert.rejects(ctx.exec('autorole add ' + danger.id), /elevated/)
+    await assert.rejects(
+      ctx.exec('autorole add ' + r.id, victim),
+      /ManageRoles/,
+    )
+    await ctx.exec('autorole add ' + r.id)
+    await ctx.exec('autorole add ' + alt.id)
+    await ctx.exec('autorole add ' + botRole.id + ' bots')
+    await ctx.exec('autorole stickyrole add ' + sticky.id)
+    await assert.rejects(ctx.exec('autorole reset yes'), /CONFIRM/)
+    assert.match(await ctx.exec('autorole list'), /bots/)
+    assert.doesNotMatch(await other.exec('autorole list'), new RegExp(r.id))
+    const st = await state(db, guild)
+    victim.pending = true
+    await assignRoles(db, victim, st)
+    assert.equal(victim.roles.cache.size, 0)
+    victim.pending = false
+    await assignRoles(db, victim, st)
+    assert.deepEqual([...victim.roles.cache.keys()].sort(), [r.id, alt.id])
+    await victim.roles.add(sticky)
+    await rememberRoles(db, victim)
+    victim.roles.cache.clear()
+    alt.permissions = all
+    await assignRoles(db, victim, st)
+    assert.deepEqual([...victim.roles.cache.keys()].sort(), [r.id, sticky.id])
+    victim.roles.cache.clear()
+    victim.user.bot = true
+    await assignRoles(db, victim, st)
+    assert.deepEqual([...victim.roles.cache.keys()], [botRole.id])
+    await ctx.exec('autorole remove ' + r.id)
+    await ctx.exec('autorole reset CONFIRM')
+    assert.match(await ctx.exec('autorole menu'), /No roles/)
+    assert.match(
+      await ctx.exec('autorole stickyrole menu'),
+      new RegExp(sticky.id),
+    )
+  },
+)
+dbTest(
+  'Button and dropdown controls validate server, panel and the original configuring staff member',
+  async (t) => {
+    const { ctx, other } = await scope(t)
+    const r = ctx.role(11),
+      alt = ctx.role(12)
+    const current = { ...ctx, m: ctx.victim }
+    await ctx.exec('autorole buttonrole add ' + r.id)
+    const msg = ctx.posts.first()
+    const i = {
+      isChatInputCommand: () => false,
+      isStringSelectMenu: () => false,
+      isButton: () => true,
+      message: msg,
+      customId: 'v:rb:' + r.id,
+    }
+    await interact(current, i)
+    assert.ok(ctx.victim.roles.cache.has(r.id))
+    await interact(current, i)
+    assert.equal(ctx.victim.roles.cache.size, 0)
+    await assert.rejects(
+      roleClick({ ...other, m: other.victim }, msg.id, 'button', r.id),
+      /no longer available/,
+    )
+    await ctx.exec('autorole dropdownrole create ' + ctx.ch.id + ' ' + r.id)
+    const menu = ctx.posts.last()
+    await ctx.exec('autorole dropdownrole add ' + menu.id + ' ' + alt.id)
+    assert.equal(
+      menu.payload.components[0].toJSON().components[0].options.length,
+      2,
+    )
+    await roleClick(current, menu.id, 'dropdown', alt.id)
+    assert.ok(ctx.victim.roles.cache.has(alt.id))
+    await ctx.exec('autorole dropdownrole remove ' + menu.id + ' ' + alt.id)
+    await assert.rejects(
+      roleClick(current, menu.id, 'dropdown', alt.id),
+      /no longer available/,
+    )
+    ctx.m.permissions = no
+    await assert.rejects(
+      roleClick(current, menu.id, 'dropdown', r.id),
+      /Manage Server/,
+    )
+  },
+)
+dbTest(
+  'Reaction roles are bound to one emoji and one server message',
+  async (t) => {
+    const { db, ctx } = await scope(t)
+    const r = ctx.role(11)
+    const msg = await ctx.ch.send({ content: 'Choose' })
+    await ctx.exec('reactionrole add ' + msg.id + ' ⭐ ' + r.id)
+    const reaction = { message: msg, emoji: { name: '⭐' } }
+    await roleReaction(db, reaction, ctx.victim.user, true)
+    assert.ok(ctx.victim.roles.cache.has(r.id))
+    await roleReaction(db, reaction, ctx.victim.user, false)
+    assert.equal(ctx.victim.roles.cache.size, 0)
+    await ctx.exec('reactionrole remove ' + msg.id + ' ⭐')
+    await roleReaction(db, reaction, ctx.victim.user, true)
+    assert.equal(ctx.victim.roles.cache.size, 0)
+  },
+)
+
+dbTest(
+  'Announcements block mass pings and cross-post only eligible staff messages',
+  async (t) => {
+    const { ctx, db, other } = await scope(t)
+    const { ch, g, m, victim } = ctx
+    await assert.rejects(
+      ctx.exec('announce ' + ch.id + ' Not allowed', victim),
+      /ManageGuild/,
+    )
+    const draft = await ctx.exec(
+      'announce preview ' + ch.id + ' News | @everyone Check it out!',
+    )
+    assert.equal(draft.embeds[0].data.title, 'News')
+    assert.equal(ctx.posts.size, 0)
+    await ctx.exec('announce ' + ch.id + ' News | @everyone Check it out!')
+    assert.deepEqual(ctx.posts.first().payload.allowedMentions, safe)
+    assert.equal(ctx.posts.first().payload.embeds[0].data.title, 'News')
+    await assert.rejects(
+      ctx.exec('automation publisher add ' + ch.id),
+      /announcement/,
+    )
+    const dest = { ...ch, id: id(25), type: ChannelType.GuildAnnouncement }
+    g.channels.cache.set(dest.id, dest)
+    await ctx.exec('automation publisher add ' + dest.id)
+    assert.doesNotMatch(
+      await other.exec('automation publisher menu'),
+      new RegExp(dest.id),
+    )
+    let published = 0
+    const msg = {
+      guild: g,
+      channel: dest,
+      author: m.user,
+      member: m,
+      id: id(20),
+      type: MessageType.Default,
+      crosspostable: true,
+      crosspost: async () => published++,
+    }
+    await autoPublish(db, { ...msg, author: victim.user, member: victim })
+    await autoPublish(db, { ...msg, webhookId: bot })
+    await autoPublish(db, { ...msg, type: MessageType.Reply })
+    await autoPublish(db, msg)
+    assert.equal(published, 1)
+    m.permissions = new PermissionsBitField([
+      P.ManageMessages,
+      P.SendMessages,
+      P.ViewChannel,
+    ])
+    await autoPublish(db, msg)
+    assert.equal(published, 1)
+    m.permissions = all
+    await ctx.exec('automation publisher remove ' + dest.id)
+    await autoPublish(db, msg)
+    assert.equal(published, 1)
+  },
+)

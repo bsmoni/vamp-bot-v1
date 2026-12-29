@@ -3,10 +3,36 @@ import { z } from 'zod'
 export const id = z.string().regex(/^\d{17,20}$/)
 export const prefix = z.string().regex(/^[,!.?~$%+;:=-]{1,8}$/)
 const ref = id.or(z.literal('')).default('')
+const greetingStyle = z.enum(['embed', 'card', 'text'])
+const greetingRoute = z
+  .object({
+    kind: z.enum(['welcome', 'goodbye', 'boosts']),
+    channel: id,
+    text: z.string().trim().min(1).max(400),
+    style: greetingStyle,
+    seconds: z.number().int().min(0).max(60),
+    ping: z.boolean(),
+  })
+  .strict()
 export const settings = z
   .object({
     prefix: prefix.default(','),
     welcome: ref,
+    welcomeDM: z.boolean().default(false),
+    welcomeDMText: z
+      .string()
+      .trim()
+      .min(1)
+      .max(400)
+      .default(
+        'You made it to {server}, {user.name}! Check the rules and say hello.',
+      ),
+    welcomeStyle: greetingStyle.default('card'),
+    welcomePing: z.boolean().default(false),
+    welcomeSeconds: z.number().int().min(0).max(60).default(0),
+    goodbyeStyle: greetingStyle.default('embed'),
+    goodbyeSeconds: z.number().int().min(0).max(60).default(0),
+    greetingRoutes: z.array(greetingRoute).max(15).default([]),
     goodbye: ref,
     log: ref,
     suggestions: ref,
