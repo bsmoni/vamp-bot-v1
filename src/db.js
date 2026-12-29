@@ -5,7 +5,8 @@ export async function openDB(url, { initialize = true } = {}) {
   const db = new pg.Pool({
     connectionString: url,
     max: 12,
-    connectionTimeoutMillis: 6000,
+    // Allow an idle Neon compute to wake when the dashboard starts.
+    connectionTimeoutMillis: initialize ? 6000 : 15000,
     statement_timeout: 10000,
   })
   db.on('error', () => console.error('Database connection interrupted'))
