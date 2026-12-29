@@ -21,6 +21,9 @@ const titles = {
 }
 const vars =
   '{user} • {user.mention} • {user.name} • {user.username} • {user.id} • {server} • {server.name} • {server.memberCount} • {server.member_count} • {server.id} • {server.boostCount} • {guild.name} • {guild.member_count}'
+// Match standalone channel IDs, not raw mentions, URLs or parts of other IDs.
+// Expand in one pass so names and {user.id} cannot introduce new links.
+const tokens = /\{([\w.]+)\}|(?:^|(?<=[\s([,;]))#?(\d{17,20})(?=$|[\s.,;:!?)}\]])/g
 export function greetingText(template, g, m, ping = false) {
   const username = clean(m.user.username || m.displayName)
   const display = clean(m.displayName || m.user.username)
@@ -43,9 +46,15 @@ export function greetingText(template, g, m, ping = false) {
     'guild.member_count': count,
   }
   return template
-    .replace(/\{([\w.]+)\}/g, (s, key) =>
-      Object.hasOwn(values, key) ? values[key] : s,
-    )
+    .replace(tokens, (token, key, channelId) => {
+      if (channelId) {
+        const channel = g.channels?.cache?.get(channelId)
+        return textChannel(channel) && channel.permissionsFor(m)?.has(P.ViewChannel)
+          ? '<#' + channelId + '>'
+          : token
+      }
+      return Object.hasOwn(values, key) ? values[key] : token
+    })
     .slice(0, 1800)
 }
 export function routes(s, kind) {
@@ -227,7 +236,8 @@ export async function greetings(ctx) {
         : 'disabled.')
     )
   }
-  if (key.endsWith('-variables')) return vars
+  if (key.endsWith('-variables'))
+    return vars + '\nLink a text channel in the message with its ID, #CHANNEL_ID or a Discord channel mention. Only the first channel sets where Vamp posts.'
   if (key.endsWith('-menu')) {
     const result = list
       .filter((r) =>

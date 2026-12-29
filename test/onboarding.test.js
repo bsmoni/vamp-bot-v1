@@ -223,6 +223,61 @@ test('Placeholders are single-pass, and names cannot inject pings', () => {
   assert.doesNotMatch(result, /@everyone|@here/)
   assert.match(result, /7$/)
 })
+test('Only standalone visible text-channel IDs are expanded, once', () => {
+  const { g, ch, victim } = fixture()
+  const hidden = { ...ch, id: id(23), permissionsFor: () => no }
+  const voice = { ...ch, id: id(24), type: ChannelType.GuildVoice }
+  g.channels.cache.set(hidden.id, hidden)
+  g.channels.cache.set(voice.id, voice)
+  victim.displayName = ch.id
+  const mention = '<#' + ch.id + '>'
+  assert.equal(
+    greetingText('Read ' + ch.id + ', then (#' + ch.id + '). ' + mention, g, victim),
+    'Read ' + mention + ', then (' + mention + '). ' + mention,
+  )
+  for (const token of [
+    hidden.id, '#' + voice.id, id(100), user, '<@' + user + '>',
+    '<@&' + id(30) + '>', 'https://example.com/' + ch.id, 'https://example.com/#' + ch.id,
+    ch.id + '999', 'prefix' + ch.id, '0' + ch.id + 'aaa',
+  ]) assert.equal(greetingText(token, g, victim), token)
+  assert.equal(greetingText('{user.name} {user.id}', g, victim), ch.id + ' ' + user)
+})
+dbTest('Welcome links from the prefix, slash command and dashboard stay in one post', async (t) => {
+  const { ctx, db, other } = await scope(t)
+  const { g, ch, victim, posts } = ctx
+  const rules = { ...ch, id: id(46), name: 'rules' }
+  const roles = { ...ch, id: id(47), name: 'roles' }
+  g.channels.cache.set(rules.id, rules)
+  g.channels.cache.set(roles.id, roles)
+  const body = 'Welcome {user}! Read ' + rules.id + ' and choose roles in #' + roles.id + '.'
+  const expected = 'Read <#' + rules.id + '> and choose roles in <#' + roles.id + '>.'
+  await ctx.exec('welcome ' + ch.id + ' embed on ' + body)
+  const preview = await ctx.exec('welcome preview')
+  assert.equal(preview.embeds[0].data.description, 'Welcome Moni! ' + expected)
+  assert.equal(preview.text, undefined)
+  assert.equal(posts.size, 0)
+  await memberEvent(db, victim, true)
+  const joined = posts.last()
+  assert.equal(joined.channelId, ch.id)
+  assert.equal(joined.payload.content, '<@' + user + '>')
+  assert.equal(joined.payload.embeds[0].data.description, 'Welcome <@' + user + '>! ' + expected)
+  assert.deepEqual(joined.payload.allowedMentions.users, [user])
+  assert.deepEqual(joined.payload.allowedMentions.parse, [])
+  assert.equal(posts.size, 1)
+  const parsed = parseSlash({
+    commandName: 'welcome',
+    options: {
+      getSubcommandGroup: () => null, getSubcommand: () => null, getChannel: () => ch,
+      getString: (key) => ({ text: body, style: 'text', pingable: 'off' })[key],
+    },
+  })
+  await run({ ...ctx, st: await state(db, g.id), ...parsed })
+  await memberEvent(db, victim, true)
+  assert.equal(posts.last().payload.content, 'Welcome Moni! ' + expected)
+  assert.deepEqual(posts.last().payload.allowedMentions, safe)
+  assert.equal((await state(db, other.g.id)).s.welcome, '')
+  assert.match(await ctx.exec('welcome variables'), /CHANNEL_ID/)
+})
 dbTest(
   'Preview renders a PNG but does not post or ping. DM failure does not block other welcome channels',
   async (t) => {
@@ -654,7 +709,7 @@ dbTest(
       channel: ch.id,
       ping: true,
       seconds: 0,
-      text: 'Welcome {user}!',
+      text: 'Welcome {user}! See <#' + ch.id + '>',
       design,
       image: welcomeGif.toString('base64'),
     }
@@ -724,6 +779,7 @@ dbTest(
       'attachment://vamp-welcome.gif',
     )
     assert.deepEqual(joined.allowedMentions.users, [user])
+    assert.equal(joined.embeds[0].data.description, 'Welcome <@' + user + '>! See <#' + ch.id + '>')
     assert.deepEqual(joined.files[0].attachment, welcomeGif)
     assert.equal(
       joined.components[0].toJSON().components[0].url,
@@ -736,7 +792,7 @@ dbTest(
     )
     ctx.me.permissions = new PermissionsBitField([P.ViewChannel, P.SendMessages])
     const plain = await ctx.exec('welcome preview')
-    assert.equal(plain.text, 'Welcome Moni!')
+    assert.equal(plain.text, 'Welcome Moni! See <#' + ch.id + '>')
     assert.equal(plain.files, undefined)
     assert.equal(plain.embeds, undefined)
     ctx.me.permissions = all
