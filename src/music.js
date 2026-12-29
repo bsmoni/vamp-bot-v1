@@ -19,15 +19,25 @@ async function onlineSearch(query) {
   if (!q || q.length > 300 || /^https?:/i.test(q)) return null
   const url = new URL(api + '/tracks/search')
   url.searchParams.set('query', q.replace(/\s+by\s+/i, ' '))
-  url.searchParams.set('limit', '10')
+  url.searchParams.set('limit', '50')
   const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
   if (!response.ok) throw new Error('Music search unavailable')
   const { data } = await response.json()
   const normalize = (v) => String(v ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z0-9]+/g) ?? []
-  const words = normalize(q.replace(/\s+by\s+/i, ' '))
+  const norm = v => normalize(v).join(' ')
+  const variant = /\b(remix|bootleg|cover|karaoke|instrumental|sped up|slowed|screwed|chopped|nightcore|mashup|edit|rework|live|acoustic)\b/
+  const requested = norm(q)
+  const parts = q.split(/\s+by\s+/i)
+  const explicit = variant.test(requested)
   const t = (Array.isArray(data) ? data : []).find(t => {
-    const tokens = normalize(t.title + ' ' + t.user?.name)
-    return /^[a-zA-Z0-9]+$/.test(t.id ?? '') && (t.is_streamable === true || t.is_streamable === 'true') && words.every(w => tokens.includes(w))
+    if (!/^[a-zA-Z0-9]+$/.test(t.id ?? '') || ![true, 'true'].includes(t.is_streamable)) return false
+    const title = norm(t.title)
+    const artist = norm(t.user?.name)
+    if (!explicit && (variant.test(title) || t.remix_of?.tracks?.length)) return false
+    if (explicit) return normalize(q.replace(/\s+by\s+/i, ' ')).every(w => normalize(t.title + ' ' + t.user?.name).includes(w))
+    const baseTitle = title.replace(/\s+(feat|ft|featuring)\s+.*$/, '')
+    if (parts.length === 2) return artist === norm(parts[1]) && (title === norm(parts[0]) || baseTitle === norm(parts[0]))
+    return [title, baseTitle].some(name => name && artist && (requested === name + ' ' + artist || requested === artist + ' ' + name))
   })
   return t ? { label: t.title + ' — ' + t.user?.name, stream: api + '/tracks/' + encodeURIComponent(t.id) + '/stream' } : null
 }
@@ -95,7 +105,7 @@ export async function music({ g, m, key, args }, dir = root) {
         check(false, 'Online music search is temporarily unavailable. Try again later.')
       }
     }
-    check(track, 'No matching streamable track found on Audius or in the local library.')
+    check(track, 'No matching original track found on Audius or in the local library. Try song title by artist, or explicitly request a remix.')
     p = players.get(g.id)
   }
   const room = m.voice?.channel
