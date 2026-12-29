@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits as I, Events } from 'discord.js'
+import { Client, GatewayIntentBits as I, Events, Partials } from 'discord.js'
 import { config, safe, invite } from './config.js'
 import { openDB } from './db.js'
 import { web } from './web.js'
@@ -24,6 +24,7 @@ async function start() {
   )
   const client = new Client({
     allowedMentions: safe,
+    partials: [Partials.Message, Partials.Reaction],
     intents: [
       I.Guilds,
       I.GuildMessages,

@@ -1,3 +1,5 @@
+import { community } from './community.js'
+import { communityNames } from './community-specs.js'
 import { manageAlias } from './aliases.js'
 import { randomInt } from 'node:crypto'
 import { PermissionFlagsBits as P } from 'discord.js'
@@ -43,6 +45,17 @@ export async function run(ctx) {
   if (key === 'help') {
     if (a.command) {
       const category = a.command.toLowerCase().replace(/^[^a-z0-9]+/i, '')
+      if (category === 'community')
+        return (
+          'Community • ' +
+          s.prefix +
+          'help <command> for usage\n' +
+          [
+            ...communityNames.values(),
+            'giveaways menu',
+            'giveaways cancel',
+          ].join(' · ')
+        )
       if (['moderation', 'mod', 'mod 2', 'mod 3'].includes(category)) {
         const names = [...modPaths.values()]
         const start = category === 'mod 3' ? 120 : category === 'mod 2' ? 60 : 0
@@ -72,10 +85,21 @@ export async function run(ctx) {
     const sections = {}
     for (const c of commands.values()) {
       if (c.category === 'Moderation' || c.key.startsWith('vm-')) continue
+      if (communityNames.has(c.key) && c.key !== 'confess') continue
       ;(sections[c.category] ??= []).push(
         c.key + (premiumKeys.includes(c.key) ? '★' : ''),
       )
     }
+    sections.Community.push(
+      'confessions',
+      'birthday',
+      'tags',
+      'levels',
+      'giveaways',
+      'starboard',
+      'clownboard',
+      'bumpreminder',
+    )
     return [
       'Use / or ' +
         s.prefix +
@@ -235,33 +259,27 @@ export async function run(ctx) {
     return render(r.body, g, m, a.args)
   }
   if (key === 'embed') return { embeds: [card(s, a.title, a.text)] }
-  if (key === 'suggest' || key === 'poll') {
-    const dest = key === 'suggest' ? g.channels.cache.get(s.suggestions) : ch
-    check(
-      dest?.isTextBased() &&
-        dest.permissionsFor(m)?.has([P.ViewChannel, P.SendMessages]),
-      'No accessible suggestion channel.',
-    )
-    const msg = await dest.send({
-      embeds: [
-        card(
-          s,
-          key === 'suggest' ? 'Suggestion' : 'Poll',
-          a.text || a.question,
-        ),
-      ],
+  if (key === 'poll') {
+    const msg = await ch.send({
+      embeds: [card(s, 'Poll', a.question)],
       allowedMentions: safe,
     })
     await msg.react('👍')
     await msg.react('👎')
     return 'Posted: ' + msg.url
   }
+  if (key === 'giveaways-start' || key === 'giveaway') return startDraw(ctx)
+  if (
+    communityNames.has(key) &&
+    !['rank', 'leaderboard', 'endgiveaway', 'reroll'].includes(key)
+  )
+    return community(ctx)
   if (['ticketpanel', 'rolepanel'].includes(key)) return panel(ctx)
   if (key === 'ticket') return openTicket(ctx)
   if (['claim', 'close'].includes(key)) return manageTicket(ctx)
   if (key === 'giveaways-menu') {
     const { rows } = await db.query(
-      'SELECT message,channel,prize,ends FROM draws WHERE guild=$1 AND NOT finalized AND ends>now() ORDER BY ends LIMIT 50',
+      'SELECT message,channel,prize,ends,winner_count FROM draws WHERE guild=$1 AND NOT finalized AND ends>now() ORDER BY ends LIMIT 50',
       [gid],
     )
     return (
@@ -275,6 +293,9 @@ export async function run(ctx) {
         .map(
           (r) =>
             clean(r.prize) +
+            ' • ' +
+            r.winner_count +
+            ' winner(s)' +
             ' • ' +
             r.message +
             ' • <t:' +
@@ -311,7 +332,6 @@ export async function run(ctx) {
       ],
     )
   }
-  if (key === 'giveaway') return startDraw(ctx)
   if (cmd.category === 'Moderation') return moderate(ctx)
   if (key.startsWith('alias-')) return manageAlias(ctx)
   if (cmd.category === 'Setup') {

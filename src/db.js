@@ -120,11 +120,11 @@ export async function customize(db, guild, actor, name, body) {
     )
   })
 }
-export async function reward(db, guild, uid, type) {
+export async function reward(db, guild, uid, type, rate = 10) {
   const rates = {
     daily: [100, '24 hours', 'last_daily'],
     work: [25, '1 hour', 'last_work'],
-    xp: [10, '60 seconds', 'last_xp'],
+    xp: [rate, '60 seconds', 'last_xp'],
   }
   check(Object.hasOwn(rates, type), 'Unknown reward.')
   const [amt, wait, field] = rates[type],

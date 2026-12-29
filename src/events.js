@@ -1,3 +1,6 @@
+import { confessionForm } from './community.js'
+import { earn } from './levels.js'
+import { boardReaction, reminders, bump } from './community-events.js'
 import { moderationTick, banRemoved } from './moderation.js'
 import { enforceMember, newChannel } from './mod-restrictions.js'
 import { cacheSnipe, forgetSnipes } from './mod-messages.js'
@@ -12,7 +15,7 @@ import {
 import { commands, parsePrefix, parseSlash } from './commands.js'
 import { run } from './dispatch.js'
 import { textChannel, live, safeRole } from './permissions.js'
-import { state, reward } from './db.js'
+import { state } from './db.js'
 import { safe, UserError, check } from './config.js'
 import { log, card, render } from './common.js'
 import { click, manageTicket } from './tickets.js'
@@ -46,6 +49,13 @@ const errorText = (e) =>
 export async function interact(ctx, i) {
   const { db, g, ch, m } = ctx
   if (i.isChatInputCommand()) return run({ ...ctx, ...parseSlash(i) })
+  if (i.isModalSubmit?.() && i.customId === 'v:confession')
+    return run({
+      ...ctx,
+      key: 'confess',
+      modal: true,
+      args: { text: i.fields.getTextInputValue('text') },
+    })
   const kind = i.customId.slice(2)
   check(i.message.author.id === g.client.user.id, 'Invalid control.')
   if (i.isStringSelectMenu() && kind === 'ticket')
@@ -83,7 +93,9 @@ async function message(db, conf, msg) {
   const g = msg.guild,
     ch = msg.channel,
     m = msg.member
-  if (!g || !m || msg.author.bot || msg.webhookId || !textChannel(ch)) return
+  if (!g || msg.webhookId || !textChannel(ch)) return
+  if (msg.author.bot) return bump(db, msg)
+  if (!m) return
   const st = await state(db, g.id),
     s = st.s
   const mod = m.permissions.has(P.ManageMessages)
@@ -115,7 +127,7 @@ async function message(db, conf, msg) {
       msg.content.trim().length >= 3 &&
       count('xp:' + g.id + ':' + m.id, 60000) === 1
     )
-      await reward(db, g.id, m.id, 'xp')
+      await earn(db, st, msg)
     return
   }
   if (count('cmd:' + g.id + ':' + m.id, 5000) > 5) return
@@ -143,6 +155,19 @@ async function message(db, conf, msg) {
       ...cmd,
       sourceMessage: msg.id,
     })
+    if (cmd.key === 'confessions-author') {
+      await deliver(result, (data) =>
+        actor
+          .send(data)
+          .catch(() =>
+            check(
+              false,
+              'Enable direct messages or use /confessions author privately.',
+            ),
+          ),
+      )
+      return ch.send({ content: 'Sent privately.', allowedMentions: safe })
+    }
     if (commands.get(cmd.key)?.category === 'Moderation') {
       await deliver(result, async (data) => {
         if (cmd.key.startsWith('snipe-'))
@@ -222,6 +247,9 @@ export function wire(client, db, conf) {
   handle(Events.GuildBanRemove, (ban) => banRemoved(db, ban))
   handle(Events.ThreadUpdate, (old, c) => threadUpdated(db, old, c))
   handle(Events.ChannelCreate, (c) => newChannel(db, c))
+  handle(Events.MessageReactionAdd, (reaction, u) =>
+    boardReaction(db, reaction, u),
+  )
   handle(Events.MessageReactionRemove, (reaction, u) =>
     cacheSnipe(
       db,
@@ -231,6 +259,10 @@ export function wire(client, db, conf) {
     ),
   )
   handle(Events.GuildMemberRemove, async (m) => {
+    await db.query(
+      'DELETE FROM community_birthdays WHERE guild=$1 AND uid=$2',
+      [m.guild.id, m.id],
+    )
     await removeLink(db, m)
     await memberEvent(db, m, false)
   })
@@ -248,6 +280,7 @@ export function wire(client, db, conf) {
       'draws',
       'mod_schedules',
       'mod_overwrites',
+      'community_posts',
     ])
       await db.query(
         'DELETE FROM ' + table + ' WHERE guild=$1 AND channel=$2',
@@ -262,6 +295,10 @@ export function wire(client, db, conf) {
   })
   handle(Events.MessageDelete, async (msg) => {
     if (msg.guildId && msg.author?.id === client.user.id) {
+      await db.query(
+        'DELETE FROM community_posts WHERE guild=$1 AND message=$2',
+        [msg.guildId, msg.id],
+      )
       await db.query('DELETE FROM panels WHERE guild=$1 AND message=$2', [
         msg.guildId,
         msg.id,
@@ -305,6 +342,7 @@ export function wire(client, db, conf) {
       !i.inGuild() ||
       !(
         i.isChatInputCommand() ||
+        (i.isModalSubmit() && i.customId === 'v:confession') ||
         ((i.isButton() || i.isStringSelectMenu()) &&
           i.customId.startsWith('v:'))
       )
@@ -312,6 +350,12 @@ export function wire(client, db, conf) {
       return
     const g = i.guild,
       ch = i.channel
+    if (
+      i.isChatInputCommand() &&
+      i.commandName === 'confess' &&
+      textChannel(ch)
+    )
+      return i.showModal(confessionForm())
     let hidden = true
     if (i.isChatInputCommand()) {
       try {
@@ -410,6 +454,7 @@ export function wire(client, db, conf) {
     for (const g of client.guilds.cache.values())
       if (g.available) {
         await refresh(g).catch(warn)
+        await reminders(db, g).catch(warn)
         await recoverRooms(db, g).catch(warn)
       }
   }

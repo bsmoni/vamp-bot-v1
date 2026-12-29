@@ -138,3 +138,45 @@ CREATE TABLE IF NOT EXISTS mod_pins (
  channel text NOT NULL, message text NOT NULL, author text NOT NULL, body text NOT NULL,
  created timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(guild,channel,message)
 );
+-- Guild-scoped community data. Keep it separate from dashboard-managed settings.
+CREATE TABLE IF NOT EXISTS community_options (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ feature text NOT NULL, data jsonb NOT NULL DEFAULT '{}', PRIMARY KEY(guild,feature)
+);
+CREATE TABLE IF NOT EXISTS community_tags (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ name text NOT NULL, body text NOT NULL, PRIMARY KEY(guild,name)
+);
+CREATE TABLE IF NOT EXISTS community_birthdays (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ uid text NOT NULL, birthday text NOT NULL, PRIMARY KEY(guild,uid)
+);
+CREATE INDEX IF NOT EXISTS community_birthdays_day ON community_birthdays(guild,birthday);
+CREATE TABLE IF NOT EXISTS community_posts (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL, message text NOT NULL, channel text NOT NULL, uid text NOT NULL,
+ number bigint GENERATED ALWAYS AS IDENTITY, body text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT 'Open', created timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(guild,message), UNIQUE(guild,number)
+);
+CREATE INDEX IF NOT EXISTS community_recent ON community_posts(guild,kind,uid,created DESC);
+CREATE TABLE IF NOT EXISTS community_blocks (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ uid text NOT NULL, PRIMARY KEY(guild,uid)
+);
+CREATE TABLE IF NOT EXISTS community_board_posts (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL, source text NOT NULL, destination text NOT NULL, message text,
+ PRIMARY KEY(guild,kind,source)
+);
+CREATE TABLE IF NOT EXISTS community_bumps (
+ guild text PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+ message text NOT NULL, due timestamptz NOT NULL, sent boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS community_rewards (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ level integer NOT NULL, role text NOT NULL, actor text NOT NULL, PRIMARY KEY(guild,level)
+);
+ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_count integer NOT NULL DEFAULT 1 CHECK(winner_count BETWEEN 1 AND 20);
+ALTER TABLE draws ADD COLUMN IF NOT EXISTS winners text[] NOT NULL DEFAULT '{}';
+

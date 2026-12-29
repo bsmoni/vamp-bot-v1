@@ -1,3 +1,8 @@
+import {
+  communitySpecs,
+  communityGroups,
+  communityNames,
+} from './community-specs.js'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import {
@@ -121,6 +126,7 @@ group('Server', [
 ])
 group('Moderation', modSpecs)
 group('Community', [
+  ...communitySpecs,
   [
     'giveaways-menu',
     'List active giveaways in visible channels',
@@ -228,6 +234,11 @@ group('Voice', [
   ]),
 ])
 export const shortcuts = {
+  bday: 'birthday',
+  tag: 'tags',
+  setxp: 'levels-setxp',
+  removexp: 'levels-removexp',
+  setlevel: 'levels-setlevel',
   vm: 'voicemaster',
   alias: 'config-alias',
   guildinfo: 'serverinfo',
@@ -264,11 +275,11 @@ export const groups = {
   giveaways: {
     menu: 'giveaways-menu',
     cancel: 'giveaway-cancel',
-    start: 'giveaway',
+    start: 'giveaways-start',
     end: 'endgiveaway',
     reroll: 'reroll',
   },
-  levels: { rank: 'rank', leaderboard: { view: 'leaderboard' } },
+  ...communityGroups,
   eco: {
     daily: 'daily',
     work: 'work',
@@ -376,6 +387,34 @@ export function resolve(key, parts) {
       return { key: route }
     }
   }
+  if (key === 'starboard' || key === 'clownboard') {
+    const sub = parts[0]?.toLowerCase()
+    if (sub === 'set') parts[0] = 'config'
+    if (sub === 'threshold') parts.splice(0, 1, 'config', '-')
+    if (sub === 'emoji') parts.splice(0, 1, 'config', '-', '-', '-')
+    if (['lock', 'unlock'].includes(sub))
+      parts.splice(0, 1, 'config', '-', '-', sub === 'lock' ? 'off' : 'on')
+    if (!parts.length) parts.push('config')
+  }
+  if (key === 'bumpreminder' && parts[0]?.toLowerCase() === 'channel')
+    parts[0] = 'config'
+  if (key === 'bumpreminder' && parts[0]?.toLowerCase() === 'message')
+    parts.splice(0, 1, 'config', '-', '-', '-')
+  if (key === 'levels' && !parts.length) return { key: 'rank' }
+  if (
+    key === 'levels' &&
+    parts[0]?.toLowerCase() === 'leaderboard' &&
+    parts.length === 1
+  )
+    parts.push('view')
+  if (key === 'giveaways' && parts[0]?.toLowerCase() === 'list')
+    parts[0] = 'menu'
+  if (key === 'birthday' && !parts.length) parts.push('view')
+  if (key === 'tags' && !parts.length) parts.push('menu')
+  if (key === 'tags' && !has(groups.tags, parts[0]?.toLowerCase()))
+    parts.unshift('use')
+  if (key === 'suggest' && !has(groups.suggest, parts[0]?.toLowerCase()))
+    return { key }
   if (key === 'config-alias') {
     key = 'config'
     parts.unshift('alias')
@@ -446,6 +485,11 @@ export function slash() {
     'queue-repeat',
     'giveaways-menu',
     'giveaway-cancel',
+    'suggest',
+    'rank',
+    'leaderboard',
+    'endgiveaway',
+    'reroll',
     'logs',
     'autorole',
     'queue',
@@ -454,6 +498,7 @@ export function slash() {
     .filter(
       (c) =>
         !groupedOnly.has(c.key) &&
+        (!communityNames.has(c.key) || c.key === 'confess') &&
         !c.key.startsWith('vm-') &&
         (!modPaths.has(c.key) || directModeration.has(c.key)),
     )
@@ -507,7 +552,7 @@ export function slash() {
 export function usage(c, p) {
   return (
     p +
-    (modPaths.get(c.key) || c.key)
+    (modPaths.get(c.key) || communityNames.get(c.key) || c.key)
       .replace(/^vm-/, 'voicemaster ')
       .replace(/^alias-/, 'config alias ')
       .replace(/^queue-/, 'queue ')
@@ -539,6 +584,46 @@ export function parsePrefix(input, p) {
   if (!c) return { key, args: { args: words.join(' ') } }
   const args = {},
     list = c.args
+  if (key === 'confess') return { key, args }
+  if (key === 'giveaways-start' && !/^\d+$/.test(words[1] || ''))
+    words.splice(1, 0, '1')
+  if (
+    key === 'levels-reset' &&
+    words[0] !== 'CONFIRM' &&
+    words[1] === 'CONFIRM'
+  )
+    words.reverse()
+  if (key === 'levels-roles' && words[1] === 'off') words.splice(1, 0, '-')
+  if (
+    [
+      'starboard-config',
+      'clownboard-config',
+      'birthday-config',
+      'confessions-config',
+      'bumpreminder-config',
+      'suggest-config',
+    ].includes(key) &&
+    ['on', 'off'].includes(words[0])
+  )
+    words.unshift('-')
+  if (
+    ['starboard-config', 'clownboard-config'].includes(key) &&
+    ['on', 'off'].includes(words[1])
+  )
+    words.splice(1, 0, '-')
+  if (key === 'levels-config' && /^\d+$/.test(words[0])) words.unshift('-')
+  if (key === 'levels-config' && words[0]?.startsWith('<#'))
+    words.unshift('-', '-')
+  if (key === 'levels-config' && words[1]?.startsWith('<#'))
+    words.splice(1, 0, '-')
+
+  if (
+    key === 'bumpreminder-config' &&
+    words[1] &&
+    !['on', 'off', '-'].includes(words[1])
+  )
+    words.splice(1, 0, '-')
+  if (key === 'levels-roles' && words[0] === 'list') words.shift()
   if (c.category === 'Moderation') {
     if (list.some((a) => a.key === 'silent') && words.at(-1) === '--silent') {
       args.silent = true

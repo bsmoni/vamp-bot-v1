@@ -2,11 +2,11 @@
 
 Use @Vamp followed by a command, or use / with Discord options, or replace it with the server prefix (default comma) and give arguments in order. Angle brackets are required, square brackets are optional. Use mentions or IDs for member/role/channel options. Use spaces inside a final text argument. For example: `,vm name Midnight Lounge`, `,vm permit @member`, `,vm limit 5`, `,jtc setup`.
 
-**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Use slash commands for private moderation. See [Moderation setup and safeguards](MODERATION.md).
+**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Use slash commands for private moderation. See [Community](COMMUNITY.md) and [Moderation setup and safeguards](MODERATION.md).
 
 ## Quick aliases for comma commands
 
-`,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
+`,bday` → `,birthday` · `,tag` → `,tags` · `,setxp` → `,levels-setxp` · `,removexp` → `,levels-removexp` · `,setlevel` → `,levels-setlevel` · `,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
 
 ## Commands
 
@@ -18,7 +18,12 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/balance [user]` — Show server coins
 - `/ban <user> [reason] [duration] [type] [delete_messages] [silent]` — Ban a member or ID, optionally with an expiry
 - `/banner [user]` — Show a member’s profile banner
+- `/birthday view [user]` — Show a registered birthday
+- `/birthday set <date>` — Save your birthday in this server or remove it
+- `/birthday list [page]` — Show upcoming birthdays in this server
+- `/birthday config [channel] [setting]` — Configure birthday announcements in UTC
 - `/botinfo` — Show Vamp version, uptime and server count
+- `/bumpreminder config [channel] [setting] [role] [text]` — Set a reminder for successful DISBOARD bumps
 - `/buy <item>` — Buy an item
 - `/case notes menu <user>` — View private notes for a member
 - `/case notes add <user> <text>` — Add a private note
@@ -64,6 +69,14 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/claim` — Claim this support ticket
 - `/clearwarnings <user>` — Clear a member’s active warnings
 - `/close` — Archive and close this ticket
+- `/clownboard config [channel] [threshold] [setting] [emoji]` — Configure the clownboard
+- `/confess` — Open a private form for a server confession
+- `/confessions config [channel] [setting]` — Configure anonymous posting in this server
+- `/confessions block <target_id>` — Block a member or the author of a confession
+- `/confessions unblock <target_id>` — Allow a blocked member to post again
+- `/confessions delete <number>` — Delete a confession by number or message ID
+- `/confessions author <number>` — Server owner only: identify a confession author privately
+- `/confessions reset <confirm>` — Disable confessions and reset the channel and block list
 - `/config setup` — Configure the jail and private moderation log
 - `/config alias add <shortcut> <command>` — Add a shortcut to a built-in command
 - `/config alias remove <shortcut>` — Remove a server shortcut
@@ -85,7 +98,6 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/eco buy <item>` — Buy an item
 - `/eco inventory` — View your collectibles
 - `/embed <title> <text>` — Send a formatted message
-- `/endgiveaway <message>` — End a giveaway early
 - `/flip` — Flip a coin
 - `/forcenickname set <user> [nickname]` — Keep a member’s nickname fixed
 - `/forcenickname remove <user>` — Stop enforcing a nickname
@@ -93,7 +105,7 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/giveaway <minutes> <prize>` — Run a giveaway
 - `/giveaways menu` — List active giveaways in visible channels
 - `/giveaways cancel <message>` — Cancel a giveaway without selecting a winner
-- `/giveaways start <minutes> <prize>` — Run a giveaway
+- `/giveaways start <duration> <winners> <prize>` — Start a giveaway with one or more winners
 - `/giveaways end <message>` — End a giveaway early
 - `/giveaways reroll <message>` — Draw a different winner
 - `/goodbye <channel> [text]` — Choose a goodbye channel and optional message
@@ -113,9 +125,18 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/join-to-create config` — Show server settings and the dashboard link
 - `/join-to-create panel` — Post room controls here
 - `/kick <user> [reason] [silent]` — Remove a member from the server
-- `/leaderboard` — Top ten members by XP
 - `/levels rank [user]` — Show level and XP
 - `/levels leaderboard view` — Top ten members by XP
+- `/levels roles [level] [role] [setting]` — List, add or remove level rewards
+- `/levels config [setting] [rate] [channel] [ignore]` — Configure XP, announcements and exclusions
+- `/levels sync [user] [page]` — Reapply earned roles to one member or a batch
+- `/levels messages [text]` — Set the level-up message or turn it off
+- `/levels cleanup <confirm> [page]` — Clear XP for departed members in a batch
+- `/levels reset <confirm> [user]` — Reset one member’s XP or all server XP
+- `/levels setxp <user> <xp>` — Set a member’s XP
+- `/levels setlevel <user> <level>` — Set a member’s level
+- `/levels removexp <user> <xp>` — Subtract XP without going below zero
+- `/levels import <confirm> <text>` — Import up to 50 XP entries: ID=XP pairs separated by commas
 - `/lockdown ignore add [channel]` — Exclude a channel from bulk locks
 - `/lockdown ignore remove [channel]` — Allow bulk locks in a channel
 - `/lockdown ignore list` — View excluded channels
@@ -161,9 +182,7 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/queue pause` — Pause playback
 - `/queue resume` — Resume playback
 - `/queue stop` — Stop playback
-- `/rank [user]` — Show level and XP
 - `/rename <user> [nickname]` — Change or reset a nickname
-- `/reroll <message>` — Draw a different winner
 - `/resume` — Resume playback
 - `/role <user> <role>` — Toggle a safe role for a member
 - `/roleinfo <role>` — Show details about a server role
@@ -183,9 +202,23 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/snipe message` — Review a recent deletion
 - `/snipe edit` — Review the previous version of an edited message
 - `/snipe reaction` — Review a removed reaction
+- `/starboard config [channel] [threshold] [setting] [emoji]` — Configure the starboard
 - `/stop` — Stop playback
 - `/style <color> <footer>` — Set Premium embed color and signature
-- `/suggest <text>` — Submit a suggestion for voting
+- `/suggest create <text>` — Submit a suggestion for voting
+- `/suggest reply <message> <text>` — Update a suggestion: reply
+- `/suggest consider <message> [text]` — Update a suggestion: consider
+- `/suggest reset <message> [text]` — Update a suggestion: reset
+- `/suggest progress <message> [text]` — Update a suggestion: progress
+- `/suggest deny <message> [text]` — Update a suggestion: deny
+- `/suggest approve <message> [text]` — Update a suggestion: approve
+- `/suggest config [channel] [setting]` — Configure the suggestion channel
+- `/tags use <name>` — Show a saved tag
+- `/tags add <name> <text>` — Save a reusable server response
+- `/tags random` — Show a random tag
+- `/tags search <query>` — Search for tags by name
+- `/tags remove <name>` — Delete a tag
+- `/tags menu [page]` — Browse this server’s tags
 - `/ticket` — Open a private support ticket
 - `/ticketpanel [title]` — Post a dropdown using the default ticket route
 - `/tickets open` — Open a private support ticket
@@ -312,4 +345,4 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 
 ## Coverage
 
-Vamp registers 95 top-level slash commands and 218 complete slash paths. The 256 built-in command keys include prefix-only commands and exclude aliases and server replies. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.
+Vamp registers 98 top-level slash commands and 251 complete slash paths. The 294 built-in command keys include prefix-only commands and exclude aliases and server replies. See [Community](COMMUNITY.md) for the 45 Community paths and their limitations. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.

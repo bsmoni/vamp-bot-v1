@@ -1,17 +1,28 @@
+import { millis } from './mod-utils.js'
 import { randomInt } from 'node:crypto'
 import { ButtonStyle } from 'discord.js'
 import { check, id, safe } from './config.js'
 import { transaction } from './db.js'
 import { button, row, card, clean, log } from './common.js'
 export async function startDraw({ g, db, ch, m, st, args }) {
-  const ends = Date.now() + args.minutes * 60000
+  const ends = Date.now() + millis(args.duration || String(args.minutes), 10080)
+  const count = args.winners ?? 1
+  check(
+    Number.isInteger(count) && count >= 1 && count <= 20,
+    'Choose 1–20 winners.',
+  )
   const prize = args.prize.slice(0, 200)
   const msg = await ch.send({
     embeds: [
       card(
         st.s,
         'Giveaway',
-        clean(prize) + '\nEnds <t:' + Math.floor(ends / 1000) + ':R>',
+        clean(prize) +
+          '\nWinners: ' +
+          count +
+          ' • Ends <t:' +
+          Math.floor(ends / 1000) +
+          ':R>',
       ),
     ],
     components: [row(button('enter', 'Enter giveaway', ButtonStyle.Primary))],
@@ -19,8 +30,8 @@ export async function startDraw({ g, db, ch, m, st, args }) {
   })
   try {
     await db.query(
-      'INSERT INTO draws(guild,channel,message,prize,ends) VALUES($1,$2,$3,$4,$5)',
-      [g.id, ch.id, msg.id, prize, new Date(ends)],
+      'INSERT INTO draws(guild,channel,message,prize,ends,winner_count) VALUES($1,$2,$3,$4,$5,$6)',
+      [g.id, ch.id, msg.id, prize, new Date(ends), count],
     )
   } catch (e) {
     await msg.delete().catch(() => {})
@@ -64,17 +75,21 @@ export async function finalize(db, gid, mid, mode) {
       check(mode === 'auto', 'Already ended.')
       return r
     } else check(mode === 'end' || mode === 'cancel' || r.due, 'Not due yet.')
+    const previous = r.winners.length ? r.winners : r.winner ? [r.winner] : []
     const { rows } = await c.query(
-      'SELECT uid FROM entries WHERE message=$1 AND uid IS DISTINCT FROM $2',
-      [mid, r.winner],
+      'SELECT uid FROM entries WHERE message=$1 AND NOT (uid=ANY($2::text[]))',
+      [mid, previous],
     )
     if (mode === 'reroll') check(rows.length, 'No other entrants.')
-    const winner =
-      mode !== 'cancel' && rows.length ? rows[randomInt(rows.length)].uid : null
+    const winners = []
+    if (mode !== 'cancel') {
+      while (rows.length && winners.length < r.winner_count)
+        winners.push(rows.splice(randomInt(rows.length), 1)[0].uid)
+    }
     return (
       await c.query(
-        'UPDATE draws SET winner=$3,canceled=$4,finalized=true,published=false WHERE guild=$1 AND message=$2 RETURNING *',
-        [gid, mid, winner, mode === 'cancel'],
+        'UPDATE draws SET winner=$3,canceled=$4,finalized=true,published=false,winners=$5 WHERE guild=$1 AND message=$2 RETURNING *',
+        [gid, mid, winners[0] || null, mode === 'cancel', winners],
       )
     ).rows[0]
   })
@@ -97,7 +112,10 @@ export async function publish(db, g, s, mid, mode) {
           (d.canceled
             ? 'No winner selected.'
             : d.winner
-              ? 'Winner: <@' + d.winner + '>'
+              ? 'Winners: ' +
+                (d.winners.length ? d.winners : [d.winner])
+                  .map((uid) => '<@' + uid + '>')
+                  .join(', ')
               : 'No entries.'),
       ),
     ],
