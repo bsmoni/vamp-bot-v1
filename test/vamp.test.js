@@ -26,7 +26,16 @@ import {
   sendCoins,
   buy,
 } from '../src/db.js'
-import { publishPanel, click, dropdown, manageTicket } from '../src/tickets.js'
+import {
+  publishPanel,
+  click,
+  dropdown,
+  manageTicket,
+  editPanel,
+  removePanel,
+  panelData,
+  ticketAction,
+} from '../src/tickets.js'
 import { onVoice, room } from '../src/voice.js'
 import { enter, finalize } from '../src/draws.js'
 import { web } from '../src/web.js'
@@ -336,6 +345,7 @@ function fakeGuild() {
   g.channels.create = async (input) => {
     const c = {
       id: id(n++),
+      name: 'channel-' + n,
       ...input,
       overwrites: input.permissionOverwrites,
       guild: g,
@@ -499,7 +509,7 @@ dbTest(
   },
 )
 import { personal, linkPremium } from '../src/subscription.js'
-import { refreshLink } from '../src/events.js'
+import { refreshLink, interact } from '../src/events.js'
 dbTest(
   'One buyer, two servers: personal access is portable but server activation, permissions and revocation are isolated',
   async (t) => {
@@ -642,3 +652,411 @@ test('GitHub-edited replies are registered in both command formats and never nee
   assert.ok(slash().some((c) => c.name === 'about'))
   assert.throws(() => validated('about', 'different'))
 })
+
+test('Ticket panels enforce Discord component limits and reject unsafe fields', () => {
+  const route = {
+    label: 'Help',
+    description: '',
+    category: gid,
+    support: uid,
+    emoji: '🛍️',
+    questions: [{ label: 'Order number', required: true, long: false }],
+  }
+  const data = {
+    channel: gid,
+    title: 'Support',
+    description: 'Choose an option',
+    layout: 'buttons',
+    options: Array.from({ length: 25 }, (_, i) => ({
+      ...route,
+      label: 'Type ' + i,
+    })),
+    paused: true,
+    footer: 'Staff',
+    image: 'https://example.com/banner.gif',
+    color: '#991122',
+  }
+  const payload = dropdown(s, panelData.parse(data))
+  const buttons = payload.components.map((c) => c.toJSON().components)
+  assert.deepEqual(
+    buttons.map((b) => b.length),
+    [5, 5, 5, 5, 5],
+  )
+  assert.ok(buttons.flat().every((b) => b.disabled))
+  assert.equal(payload.embeds[0].toJSON().image.url, data.image)
+  assert.equal(payload.embeds[0].toJSON().color, 0x991122)
+  for (const bad of [
+    { image: 'javascript:alert(1)' },
+    { image: 'https://password@example.com/x' },
+    { options: [...data.options, route] },
+    { options: [{ ...route, emoji: 'abcdef' }] },
+    { options: [{ ...route, questions: Array(6).fill(route.questions[0]) }] },
+    { options: [{ ...route, name: '{invalid}' }] },
+    { options: [{ ...route, support: gid, extra: 1 }] },
+    { limit: -1 },
+    { transcript: 'public' },
+  ])
+    assert.equal(panelData.safeParse({ ...data, ...bad }).success, false)
+})
+
+async function ticketFixture(t) {
+  const db = await dbScope(t)
+  const { g, m, visitor } = fakeGuild()
+  const ch = await g.channels.create({ type: 0 }),
+    cat = await g.channels.create({ type: 4 })
+  const role = { id: id(43), name: 'Team' }
+  g.roles.cache.set(role.id, role)
+  const ctx = { db, g, m, ch, st: await state(db, gid) }
+  const user = { ...ctx, m: visitor }
+  const data = {
+    channel: ch.id,
+    title: 'Support',
+    description: 'Choose a topic',
+    options: ['Support', 'Purchase'].map((label) => ({
+      label,
+      description: '',
+      category: cat.id,
+      support: role.id,
+    })),
+  }
+  const sent = []
+  const make = g.channels.create
+  g.channels.create = async (input) => {
+    const ticket = await make(input)
+    ticket.send = async (payload) => {
+      sent.push(payload)
+    }
+    return ticket
+  }
+  const message = {
+    id: id(501),
+    author: { id: bot },
+    edit: async (payload) => {
+      message.payload = payload
+    },
+    delete: async () => {
+      message.deleted = true
+    },
+  }
+  ch.send = async (payload) => {
+    message.payload = payload
+    return message
+  }
+  ch.messages = {
+    fetch: async ({ message: mid }) => {
+      assert.equal(mid, message.id)
+      return message
+    },
+  }
+  const read = async () =>
+    (
+      await db.query('SELECT data FROM panels WHERE guild=$1 AND message=$2', [
+        gid,
+        message.id,
+      ])
+    ).rows[0]?.data
+  return { ctx, user, data, message, read, role, sent }
+}
+
+dbTest(
+  'Edit legacy panels in place and preserve open routes, including on reorder, pause and removal',
+  async (t) => {
+    const { ctx, user, data, message, read } = await ticketFixture(t)
+    const mid = await publishPanel(ctx, data)
+    const first = await click(user, mid, 'ticket', '0')
+    const next = {
+      ...data,
+      layout: 'buttons',
+      options: [
+        { ...data.options[1], key: '1' },
+        { ...data.options[0], key: '0' },
+      ],
+    }
+    const input = { message: mid, version: 'legacy', data: next }
+    await assert.rejects(editPanel(user, input))
+    await assert.rejects(
+      editPanel(ctx, { ...input, data: { ...next, channel: other } }),
+    )
+    await editPanel(ctx, input)
+    const saved = await read()
+    assert.equal(saved.options[1].key, '0')
+    assert.equal(message.payload.components[0].toJSON().components[0].type, 2)
+    await assert.rejects(editPanel(ctx, input), /changed/)
+    await assert.rejects(click(user, mid, 'ticket', '0'), /changed/)
+    assert.equal(
+      await ticketAction(user, mid, '1', saved.revision, 'buttons'),
+      first.replace('Ticket created:', 'Your ticket:'),
+    )
+    const edit = {
+      message: mid,
+      version: saved.revision,
+      data: { ...saved, paused: true },
+    }
+    const previous = message.edit
+    message.edit = async () => {
+      throw Error('Failed to edit Discord message')
+    }
+    await assert.rejects(editPanel(ctx, edit), /Failed to edit/)
+    assert.deepEqual(await read(), saved)
+    message.edit = previous
+    await editPanel(ctx, edit)
+    const paused = await read()
+    assert.ok(message.payload.components[0].toJSON().components[0].disabled)
+    await assert.rejects(
+      ticketAction(user, mid, '0', paused.revision, 'buttons'),
+      /paused/,
+    )
+    await assert.rejects(removePanel(ctx, mid, saved.revision), /changed/)
+    await removePanel(ctx, mid, paused.revision)
+    assert.equal(message.deleted, true)
+    assert.equal(await read(), undefined)
+    assert.equal(
+      (await ctx.db.query('SELECT channel FROM tickets WHERE guild=$1', [gid]))
+        .rowCount,
+      1,
+    )
+  },
+)
+
+dbTest(
+  'Ticket forms require the current panel and role, keep answers private, and preserve close rules',
+  async (t) => {
+    const { ctx, user, data, read, message, role, sent } =
+      await ticketFixture(t)
+    const log = await ctx.g.channels.create({ type: 0 })
+    log.permissionsFor = (who) => (who.id === gid ? none : all)
+    const logs = []
+    log.send = async (p) => logs.push(p)
+    const requiredRole = id(54)
+    ctx.g.roles.cache.set(requiredRole, { id: requiredRole, name: 'Member' })
+    const option = {
+      ...data.options[0],
+      emoji: '💬',
+      requiredRole,
+      ping: true,
+      name: 'help-{user}',
+      opening: 'Hi {user} at {server}',
+      questions: [
+        { label: 'Question', required: true, long: true },
+        { label: 'Reference', required: false, long: false },
+      ],
+    }
+    const design = {
+      ...data,
+      layout: 'buttons',
+      options: [option],
+      transcript: log.id,
+      allowClose: false,
+    }
+    await assert.rejects(
+      publishPanel(ctx, { ...design, transcript: ctx.ch.id }),
+      /private transcript/,
+    )
+    const mid = await publishPanel(ctx, design)
+    const original = await read()
+    const interaction = {
+      message,
+      isChatInputCommand: () => false,
+      isModalSubmit: () => false,
+      isButton: () => true,
+      isStringSelectMenu: () => false,
+      customId: 'v:ticket:' + original.revision + ':0',
+    }
+    await assert.rejects(interact(user, interaction), /required role/)
+    user.m.roles.cache.set(requiredRole, ctx.g.roles.cache.get(requiredRole))
+    const prompt = (await interact(user, interaction)).modal.toJSON()
+    assert.equal(prompt.components.length, 2)
+    assert.equal(prompt.components[0].component.max_length, 500)
+    assert.equal(prompt.components[0].component.required, true)
+    assert.equal(
+      (await ctx.db.query('SELECT * FROM tickets WHERE guild=$1', [gid]))
+        .rowCount,
+      0,
+    )
+    message.components = message.payload.components.map((row) => row.toJSON())
+    const submit = {
+      ...interaction,
+      customId: prompt.custom_id,
+      isModalSubmit: () => true,
+      isButton: () => false,
+      fields: {
+        getTextInputValue: (k) =>
+          k === 'q0' ? 'Need help @everyone 1234' : '',
+      },
+    }
+    await assert.rejects(
+      interact(user, { ...submit, message: { ...message, id: other } }),
+      /original panel/,
+    )
+    await assert.rejects(
+      interact(user, { ...submit, fields: { getTextInputValue: () => '' } }),
+      /required answers/,
+    )
+    await editPanel(ctx, {
+      message: mid,
+      version: original.revision,
+      data: { ...original, title: 'Updated' },
+    })
+    await assert.rejects(interact(user, submit), /changed/)
+    const updated = await read()
+    submit.customId = 'v:intake:' + mid + ':' + updated.revision + ':0'
+    await interact(user, submit)
+    const row = (
+      await ctx.db.query('SELECT * FROM tickets WHERE guild=$1', [gid])
+    ).rows[0]
+    const ch = ctx.g.channels.cache.get(row.channel)
+    assert.equal(ch.name, 'help-name')
+    assert.ok(!JSON.stringify(row).includes('1234'))
+    assert.deepEqual(sent[0].allowedMentions.roles, [role.id])
+    assert.deepEqual(sent[0].allowedMentions.parse, [])
+    assert.equal(sent[0].embeds[0].toJSON().fields[1].value, 'Not provided')
+    await assert.rejects(
+      manageTicket({ ...user, ch, key: 'close' }),
+      /support team/,
+    )
+    await manageTicket({ ...ctx, ch, key: 'claim' })
+    await assert.rejects(manageTicket({ ...user, ch, key: 'unclaim' }))
+    await manageTicket({ ...ctx, ch, key: 'unclaim' })
+    const confirmation = await manageTicket({
+      ...ctx,
+      ch,
+      key: 'close',
+      confirmClose: true,
+    })
+    assert.equal(confirmation.components[0].toJSON().components.length, 2)
+    assert.equal(ctx.g.channels.cache.has(ch.id), true)
+    ch.messages = {
+      fetch: async () =>
+        new Collection([
+          [
+            id(620),
+            {
+              createdAt: new Date(),
+              author: { id: bot },
+              content: '',
+              attachments: new Collection(),
+              embeds: sent[0].embeds.map((e) => e.toJSON()),
+            },
+          ],
+        ]),
+    }
+    log.permissionsFor = () => all
+    await assert.rejects(
+      manageTicket({ ...ctx, ch, key: 'close' }),
+      /private log/,
+    )
+    log.permissionsFor = (who) => (who.id === gid ? none : all)
+    const closed = await manageTicket({ ...ctx, ch, key: 'close' })
+    assert.match(
+      logs[0].files[0].attachment.toString(),
+      /Need help @everyone 1234/,
+    )
+    await closed.after()
+    assert.equal(ctx.g.channels.cache.has(ch.id), false)
+  },
+)
+
+dbTest(
+  'Panel limits hold across simultaneous requests for different ticket types',
+  async (t) => {
+    const { ctx, user, data, read } = await ticketFixture(t)
+    const mid = await publishPanel(ctx, {
+      ...data,
+      layout: 'dropdown',
+      limit: 1,
+      claims: false,
+      transcript: 'off',
+    })
+    const panel = await read()
+    const opened = await Promise.allSettled(
+      ['0', '1'].map((i) => ticketAction(user, mid, i, panel.revision)),
+    )
+    assert.equal(opened.filter((o) => o.status === 'fulfilled').length, 1)
+    assert.match(
+      opened.find((o) => o.status === 'rejected').reason.message,
+      /limit/,
+    )
+    const rows = (
+      await ctx.db.query('SELECT * FROM tickets WHERE guild=$1', [gid])
+    ).rows
+    assert.equal(rows.length, 1)
+    const ch = ctx.g.channels.cache.get(rows[0].channel)
+    await assert.rejects(manageTicket({ ...ctx, ch, key: 'claim' }), /disabled/)
+    await (await manageTicket({ ...ctx, ch, key: 'close' })).after()
+  },
+)
+
+dbTest(
+  'Dashboard ticket actions require a valid session, correct guild and visibility, including before the worker upgrade',
+  async (t) => {
+    const { ctx, data, message, read } = await ticketFixture(t)
+    const { db, g, m } = ctx
+    g.members.me.displayAvatarURL = () => '/vamp.png'
+    const session = randomUUID()
+    await db.query(
+      "INSERT INTO sessions(hash,uid,username,csrf,expires,guilds) VALUES($1,$2,'Test','key',now()+interval '1 hour',$3)",
+      [createHash('sha256').update(session).digest('hex'), uid, [gid]],
+    )
+    const client = {
+      guilds: { cache: new Collection([[gid, g]]) },
+      isReady: () => true,
+    }
+    const conf = { app: bot, base: 'http://127.0.0.1' }
+    const server = web(client, db, conf).listen(0, '127.0.0.1')
+    await new Promise((r) => server.once('listening', r))
+    t.after(() => server.close())
+    conf.base += ':' + server.address().port
+    const send = async (action = '', body, csrf = 'key') =>
+      fetch(conf.base + '/api/g/' + gid + (action ? '/' + action : ''), {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          origin: conf.base,
+          'x-vamp-csrf': csrf,
+          cookie: 'vamp=' + session,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+    await db.query('ALTER TABLE tickets DROP COLUMN policy')
+    assert.equal((await (await send()).json()).ticketEditorReady, false)
+    assert.equal((await send('panel', data)).status, 400)
+    await db.query(
+      "ALTER TABLE tickets ADD COLUMN policy jsonb NOT NULL DEFAULT '{}'",
+    )
+    assert.equal((await send('panel', data)).status, 200)
+    const input = {
+      message: message.id,
+      version: 'legacy',
+      data: { ...data, title: 'Updated' },
+    }
+    assert.equal((await send('edit-panel', input, 'wrong')).status, 403)
+    assert.equal((await send('edit-panel', input)).status, 200)
+    assert.equal((await read()).title, 'Updated')
+    const accessible = await g.channels.create({ type: 0 }),
+      privateTicket = await g.channels.create({ type: 0 })
+    privateTicket.permissionsFor = (who) => (who.id === m.id ? none : all)
+    const insert = (guild, channel, route) =>
+      db.query(
+        'INSERT INTO tickets(guild,uid,channel,staff,category,route) VALUES($1,$2,$3,$4,$5,$6)',
+        [guild, other, channel, uid, uid, route],
+      )
+    await insert(gid, accessible.id, 'default')
+    await insert(gid, privateTicket.id, 'another')
+    await insert(other, id(712), 'default')
+    const page = await (await send()).json()
+    assert.equal(page.tickets.length, 1)
+    assert.equal(page.tickets[0].channel, accessible.id)
+    assert.equal(page.tickets[0].canClose, true)
+    const action = (channel, key) => send('ticket-action', { channel, key })
+    assert.equal((await action(privateTicket.id, 'claim')).status, 400)
+    assert.equal((await action(accessible.id, 'claim')).status, 200)
+    assert.equal((await action(accessible.id, 'unclaim')).status, 200)
+    accessible.permissionsFor = () =>
+      new PermissionsBitField([P.ViewChannel, P.ReadMessageHistory])
+    assert.equal((await action(accessible.id, 'close')).status, 400)
+    accessible.permissionsFor = () => all
+    assert.equal((await action(accessible.id, 'close')).status, 200)
+    assert.equal(g.channels.cache.has(accessible.id), false)
+    assert.equal(g.channels.cache.has(privateTicket.id), true)
+  },
+)
