@@ -106,6 +106,8 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/config welcome preview [channel]` — Preview a welcome message without posting or pinging
 - `/config welcome variables` — List placeholders for welcome messages
 - `/config welcome dm <setting> [text]` — Configure an optional private greeting
+- `/config welcome image <attachment>` — Save a custom PNG, JPEG, WebP or GIF (prefix: `,welcome image` plus attachment)
+- `/config welcome image-remove` — Remove the custom image and restore saved welcome styles
 - `/config goodbye add <channel> [style] [self_destruct] [text]` — Set a goodbye message for a channel
 - `/config goodbye remove [channel]` — Turn off goodbye messages in one channel or all channels
 - `/config goodbye menu` — List goodbye messages by channel
@@ -378,4 +380,4 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 
 ## Coverage
 
-Vamp registers 100 top-level slash commands and 284 complete slash paths. The 328 built-in command keys include prefix-only commands and exclude aliases and server replies. See [Community](COMMUNITY.md) for the 45 Community paths and their limitations. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.
+Vamp registers 100 top-level slash commands and 286 complete slash paths. The 330 built-in command keys include prefix-only commands and exclude aliases and server replies. See [Community](COMMUNITY.md) for the 45 Community paths and their limitations. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.

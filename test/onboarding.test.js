@@ -7,15 +7,17 @@ import {
   Collection,
   ChannelType,
   MessageType,
+  Events,
 } from 'discord.js'
 import { slash, parsePrefix, parseSlash, commands } from '../src/commands.js'
 import { run } from '../src/dispatch.js'
 import { openDB, state } from '../src/db.js'
-import { interact, memberEvent } from '../src/events.js'
+import { interact, memberEvent, wire } from '../src/events.js'
 import { assignRoles, rememberRoles } from '../src/autoroles.js'
 import { roleReaction, roleClick } from '../src/role-controls.js'
 import { autoPublish } from '../src/announcements.js'
 import { greetingText, routes } from '../src/greetings.js'
+import { readWelcomeUpload } from '../src/welcome-upload.js'
 import { safe } from '../src/config.js'
 import sharp from 'sharp'
 const id = (n) => String(900000000000000000n + BigInt(n))
@@ -438,3 +440,106 @@ dbTest(
     assert.equal(published, 1)
   },
 )
+
+// A tiny two-frame GIF, generated for this test; no external assets.
+const welcomeGif = Buffer.from(
+  'R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBCgABACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7',
+  'base64',
+)
+const imageUpload = {
+  url: 'https://cdn.discordapp.com/attachments/123/456/welcome.gif?ex=123',
+  size: welcomeGif.length,
+}
+const imageOptions = {
+  getSubcommandGroup: () => 'welcome',
+  getSubcommand: () => 'image',
+  getAttachment: () => imageUpload,
+}
+test('Welcome image supports an actual slash attachment and prefix upload', () => {
+  const root = slash().find((c) => c.name === 'config')
+  const image = root.options.find((g) => g.name === 'welcome')
+    .options.find((c) => c.name === 'image')
+  assert.equal(image.options[0].type, 11)
+  assert.equal(image.options[0].required, true)
+  assert.deepEqual(parsePrefix(',welcome image', ','), {
+    key: 'welcome-image', args: {},
+  })
+  assert.equal(parsePrefix('!welcome image-remove', '!').key, 'welcome-image-remove')
+  assert.throws(() => parsePrefix(',welcome image https://example.com/image.gif', ','))
+  assert.equal(parseSlash({ commandName: 'config', options: imageOptions }).args.attachment, imageUpload)
+})
+
+test('Welcome uploads preserve GIF frames and reject invalid files and external hosts', async () => {
+  const download = async (url, opts) => {
+    assert.equal(url.hostname, 'cdn.discordapp.com')
+    assert.equal(opts.redirect, 'error')
+    return new Response(welcomeGif)
+  }
+  const loaded = await readWelcomeUpload(imageUpload, download)
+  assert.equal(loaded.format, 'gif')
+  assert.deepEqual(loaded.bytes, welcomeGif)
+  assert.equal((await sharp(loaded.bytes, { animated: true }).metadata()).pages, 2)
+  const forbidden = () => { throw Error('Unexpected download') }
+  await assert.rejects(readWelcomeUpload(undefined, forbidden), /Attach/)
+  await assert.rejects(readWelcomeUpload({ ...imageUpload, size: 4194305 }, forbidden), /4 MB/)
+  await assert.rejects(
+    readWelcomeUpload({ ...imageUpload, url: 'https://cdn.discordapp.com.evil.example/attachments/123/456/x' }, forbidden),
+    /directly to Discord/,
+  )
+  await assert.rejects(
+    readWelcomeUpload({ ...imageUpload, size: 3 }, async () => new Response('bad')),
+    /supported image/,
+  )
+  await assert.rejects(
+    readWelcomeUpload(imageUpload, async () => new Response(Buffer.alloc(4194305))),
+    /Could not download/,
+  )
+})
+
+dbTest('Custom banner persists per server; comma, slash, preview, join, replacement and removal work', async (t) => {
+  const { db, ctx, other } = await scope(t)
+  await ctx.exec('welcome add ' + ctx.ch.id + ' text Welcome {user}!')
+  await other.exec('welcome add ' + other.ch.id + ' text Other server')
+  const png = await sharp({ create: { width: 8, height: 4, channels: 3, background: 'red' } }).png().toBuffer()
+  const pngUpload = { ...imageUpload, size: png.length }
+  let fetches = 0
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    fetches++
+    return new Response(url.search.includes('png') ? png : welcomeGif)
+  })
+  const handlers = new Map()
+  const unwire = wire({
+    on: (event, fn) => handlers.set(event, fn),
+    once: () => {},
+  }, db, {})
+  t.after(unwire)
+  const prefixUpload = {
+    id: id(105), guild: ctx.g, channel: ctx.ch, member: ctx.m,
+    author: ctx.m.user, content: ',welcome image', type: MessageType.Default,
+    attachments: new Collection([[id(106), imageUpload]]),
+  }
+  await handlers.get(Events.MessageCreate)(prefixUpload)
+  assert.match(ctx.posts.last().payload.content, /saved/)
+  const preview = await ctx.exec('welcome preview')
+  assert.equal(preview.files[0].name, 'vamp-welcome.gif')
+  assert.deepEqual(preview.files[0].attachment, welcomeGif)
+  assert.doesNotMatch(preview.text, /<@/)
+  assert.equal((await other.exec('welcome preview')).files, undefined)
+  await memberEvent(db, ctx.victim, true)
+  assert.deepEqual(ctx.posts.last().payload.files[0].attachment, welcomeGif)
+  assert.match(ctx.posts.last().payload.content, /Welcome Moni/)
+  assert.equal(fetches, 1)
+  const i = {
+    isChatInputCommand: () => true,
+    commandName: 'config',
+    options: { ...imageOptions, getAttachment: () => ({ ...pngUpload, url: imageUpload.url + '&png' }) },
+  }
+  await assert.rejects(interact({ ...ctx, m: ctx.victim }, i), /ManageGuild/)
+  await interact(ctx, i)
+  const updated = await ctx.exec('welcome preview')
+  assert.equal(updated.files[0].name, 'vamp-welcome.png')
+  assert.deepEqual(updated.files[0].attachment, png)
+  assert.equal(fetches, 2)
+  await ctx.exec('welcome image-remove')
+  assert.equal((await ctx.exec('welcome preview')).files, undefined)
+})

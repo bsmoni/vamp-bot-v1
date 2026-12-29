@@ -4,6 +4,12 @@ CREATE TABLE IF NOT EXISTS guilds (
  revision integer NOT NULL DEFAULT 0, auto_author text,
  premium_until timestamptz, paid_until timestamptz, branded boolean NOT NULL DEFAULT false
 );
+-- A single persistent welcome image per server; never store expiring CDN URLs.
+CREATE TABLE IF NOT EXISTS welcome_images (
+ guild text PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE,
+ format text NOT NULL CHECK(format IN ('png','jpeg','gif','webp')),
+ image bytea NOT NULL CHECK(octet_length(image) BETWEEN 1 AND 4194304)
+);
 CREATE TABLE IF NOT EXISTS responses (
  guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
  name text NOT NULL, body text NOT NULL, PRIMARY KEY(guild,name)

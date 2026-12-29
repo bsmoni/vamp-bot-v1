@@ -20,7 +20,9 @@ const cfg = (kind) => ({
   view: kind + '-view',
   preview: kind + '-preview',
   variables: kind + '-variables',
-  ...(kind === 'welcome' ? { dm: 'welcome-dm' } : {}),
+  ...(kind === 'welcome'
+    ? { dm: 'welcome-dm', image: 'welcome-image', 'image-remove': 'welcome-image-remove' }
+    : {}),
 })
 export const greetingGroups = {
   welcome: cfg('welcome'),
@@ -169,6 +171,10 @@ export const onboardingSpecs = [
     'setting:On or Off',
     text,
   ]),
+  spec('welcome-image', 'Save a custom welcome image or animated GIF', [
+    'attachment:Upload PNG, JPEG, GIF or WebP (up to 4 MB)',
+  ]),
+  spec('welcome-image-remove', 'Restore the default welcome style'),
   spec('announce', 'Post an announcement without mass mentions', [
     'channel:Text or announcement channel',
     'text:Announcement body',

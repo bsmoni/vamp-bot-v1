@@ -64,7 +64,9 @@ function group(category, rows) {
                   ? 'Role'
                   : key === 'silent'
                     ? 'Boolean'
-                    : 'String',
+                    : key === 'attachment'
+                      ? 'Attachment'
+                      : 'String',
         min: +min,
         max: +max,
       }
@@ -798,7 +800,9 @@ export function parsePrefix(input, p) {
       words.unshift('off')
   }
   for (const [i, a] of list.entries()) {
-    if (Object.hasOwn(args, a.key) || a.type === 'Boolean') continue
+    // Prefix attachments are supplied by the message, not its text.
+    if (Object.hasOwn(args, a.key) || ['Boolean', 'Attachment'].includes(a.type))
+      continue
     const val =
       i === list.length - 1 ||
       list
@@ -855,7 +859,8 @@ export function parseSlash(i) {
   check(c, 'Command is unavailable.')
   for (const a of c.args) {
     const v = i.options['get' + a.type]?.(a.key, !a.optional)
-    if (v != null) args[a.key] = typeof v === 'object' ? v.id : v
+    if (v != null)
+      args[a.key] = a.type === 'Attachment' ? v : typeof v === 'object' ? v.id : v
   }
   return { key: c.key, args }
 }

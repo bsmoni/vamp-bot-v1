@@ -4,6 +4,7 @@ import { card, clean, log } from './common.js'
 import { update, textChannel } from './permissions.js'
 import { text, lines } from './mod-utils.js'
 import { welcomeImage } from './welcome-card.js'
+import { loadWelcomeImage, saveWelcomeImage, removeWelcomeImage } from './welcome-upload.js'
 const titles = {
   welcome: 'Welcome',
   goodbye: 'Goodbye',
@@ -53,10 +54,12 @@ export function routes(s, kind) {
     })
   return routes
 }
-export async function greetingPayload(s, g, m, route, preview = false) {
+export async function greetingPayload(s, g, m, route, preview = false, customImage = null) {
   const ping = route.kind === 'welcome' && route.ping && !preview
   const body = greetingText(route.text, g, m, ping)
   const allowedMentions = ping ? { ...safe, users: [m.id] } : safe
+  if (route.kind === 'welcome' && customImage)
+    return { content: body, files: [customImage], allowedMentions }
   if (route.style === 'text') return { content: body, allowedMentions }
   if (route.style === 'card') {
     const image = await welcomeImage(g, m, route.kind).catch(() => null)
@@ -75,7 +78,12 @@ export async function greet(db, st, m, kind) {
   const g = m.guild,
     s = st.s
   if (m.user.bot) return
-  const jobs = routes(s, kind).map(async (r) => {
+  const channels = routes(s, kind)
+  const customImage =
+    kind === 'welcome' && channels.length
+      ? await loadWelcomeImage(db, g.id).catch(() => null)
+      : null
+  const jobs = channels.map(async (r) => {
     const c = g.channels.cache.get(r.channel)
     if (
       !textChannel(c) ||
@@ -83,7 +91,7 @@ export async function greet(db, st, m, kind) {
     )
       return
     if (kind !== 'goodbye' && !c.permissionsFor(m)?.has(P.ViewChannel)) return
-    const payload = await greetingPayload(s, g, m, r)
+    const payload = await greetingPayload(s, g, m, r, false, customImage)
     if (payload.files && !c.permissionsFor(g.members.me)?.has(P.AttachFiles)) {
       delete payload.files
     }
@@ -132,6 +140,15 @@ export async function greetings(ctx) {
   const kind = key.replace(/^no/, '').split('-')[0]
   const list = routes(s, kind)
   const existing = list.find((r) => r.channel === a.channel)
+  if (key === 'welcome-image') {
+    await saveWelcomeImage(ctx.db, g.id, a.attachment)
+    return 'Custom welcome image saved for this server. Use ' + s.prefix +
+      'welcome preview to see it. To remove it, use ' + s.prefix + 'welcome image-remove.'
+  }
+  if (key === 'welcome-image-remove') {
+    await removeWelcomeImage(ctx.db, g.id)
+    return 'Custom welcome image removed. Your saved welcome styles are restored.'
+  }
   if (key === 'welcome-dm') {
     check(['on', 'off'].includes(a.setting), 'Use on or off.')
     await update(ctx, {
@@ -170,7 +187,8 @@ export async function greetings(ctx) {
     text(ctx, r.channel)
     if (key.endsWith('-view'))
       return 'Template in <#' + r.channel + '>\n' + clean(r.text)
-    const payload = await greetingPayload(s, g, m, r, true)
+    const customImage = kind === 'welcome' ? await loadWelcomeImage(ctx.db, g.id) : null
+    const payload = await greetingPayload(s, g, m, r, true, customImage)
     return {
       text: payload.content,
       files: payload.files,

@@ -164,6 +164,9 @@ async function message(db, conf, msg) {
       conf,
       ...cmd,
       sourceMessage: msg.id,
+      ...(cmd.key === 'welcome-image'
+        ? { args: { ...cmd.args, attachment: msg.attachments?.first() } }
+        : {}),
     })
     if (cmd.key === 'confessions-author') {
       await deliver(result, (data) =>
