@@ -1,7 +1,7 @@
 // Offline dashboard preview. No Discord requests or billing; only binds to loopback.
 import express from 'express'
 import { web } from './web.js'
-import { settings } from './config.js'
+import { settings, defaultWelcomeDM } from './config.js'
 import { slash } from './commands.js'
 import { panelData } from './ticket-panels.js'
 import { readGreetingFile } from './welcome-upload.js'
@@ -31,6 +31,7 @@ const roles = [
 ]
 const data = servers.map((g, i) => ({
   ...g,
+  defaultWelcomeDM,
   channels,
   roles,
   rate: 96,
@@ -139,6 +140,8 @@ demo.post('/api/g/:id/:action', async (req, res) => {
       if (!g.premium) g.profile = { nick: 'Vamp', avatar: '/vamp.png' }
       break
     case 'settings':
+      if (g.revision !== v.revision)
+        return res.status(400).json({ error: 'Reload before saving.' })
       g.settings = v.settings
       g.revision++
       break
@@ -209,7 +212,7 @@ demo.post('/api/g/:id/:action', async (req, res) => {
     default:
       return res.sendStatus(400)
   }
-  res.json({ ok: true })
+  res.json({ ok: true, revision: g.revision })
 })
 demo.use(web({}, {}, fake))
 demo.listen(3090, '127.0.0.1', () =>

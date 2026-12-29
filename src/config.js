@@ -2,6 +2,8 @@ import { PermissionsBitField, PermissionFlagsBits as P } from 'discord.js'
 import { z } from 'zod'
 export const id = z.string().regex(/^\d{17,20}$/)
 export const prefix = z.string().regex(/^[,!.?~$%+;:=-]{1,8}$/)
+export const defaultWelcomeDM =
+  'You made it to {server}, {user.name}! Check the rules and say hello.'
 const ref = id.or(z.literal('')).default('')
 const greetingStyle = z.enum(['embed', 'card', 'text'])
 const greetingRoute = z
@@ -24,9 +26,7 @@ export const settings = z
       .trim()
       .min(1)
       .max(400)
-      .default(
-        'You made it to {server}, {user.name}! Check the rules and say hello.',
-      ),
+      .default(defaultWelcomeDM),
     welcomeStyle: greetingStyle.default('card'),
     welcomePing: z.boolean().default(false),
     welcomeSeconds: z.number().int().min(0).max(60).default(0),
@@ -143,8 +143,15 @@ export function config(env = process.env) {
     throw Error('Use an HTTPS origin or localhost for PUBLIC_URL.')
   for (const key of ['DISCORD_TOKEN', 'DISCORD_CLIENT_SECRET', 'DATABASE_URL'])
     if (!env[key]?.trim()) throw Error('Missing ' + key)
+  const dashboard = env.DASHBOARD_URL?.trim() ? new URL(env.DASHBOARD_URL) : base
+  if (
+    dashboard !== base &&
+    (dashboard.protocol !== 'https:' || dashboard.href !== dashboard.origin + '/')
+  )
+    throw Error('Use an HTTPS origin for DASHBOARD_URL.')
   return {
     app,
+    dashboard: dashboard.origin,
     sku: env.PREMIUM_SKU_ID ? id.parse(env.PREMIUM_SKU_ID) : null,
     base: base.origin,
     token: env.DISCORD_TOKEN,

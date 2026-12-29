@@ -65,6 +65,8 @@ test('Discord commands, aliases, feature flags and prefixes', () => {
     uid,
   )
   assert.equal(parsePrefix('!help', ','), null)
+  assert.equal(parsePrefix(',prefix -', ',').args.symbol, '-')
+  assert.equal(parsePrefix('-ping', '-').key, 'ping')
   assert.equal(
     parsePrefix(',mute <@' + uid + '> 15 reason', ',').key,
     'timeout',
@@ -93,13 +95,34 @@ test('Discord commands, aliases, feature flags and prefixes', () => {
               getChannel: () => ({ id: uid }),
               getRole: () => ({ id: uid }),
               getMentionable: () => ({ id: uid }),
+              getAttachment: () => ({ id: uid }),
+              getBoolean: () => false,
             },
           }
-          assert.ok(commands.has(parseSlash(i).key))
+          const parsed = parseSlash(i)
+          assert.deepEqual(Object.keys(parsed.args), o.options.map((v) => v.name))
         }
       }
     }
     walk(cmd.options)
+    if (!cmd.options.some((o) => o.type <= 2)) {
+      const parsed = parseSlash({
+        commandName: cmd.name,
+        options: {
+          getSubcommandGroup: () => null,
+          getSubcommand: () => null,
+          getString: () => 'sample',
+          getInteger: () => 4,
+          getUser: () => ({ id: uid }),
+          getChannel: () => ({ id: uid }),
+          getRole: () => ({ id: uid }),
+          getMentionable: () => ({ id: uid }),
+          getBoolean: () => false,
+        },
+      })
+      assert.equal(parsed.key, cmd.name)
+      assert.deepEqual(Object.keys(parsed.args), cmd.options.map((v) => v.name))
+    }
   }
 })
 test('Permission checks deny elevated roles and privilege escalation via aliases', () => {

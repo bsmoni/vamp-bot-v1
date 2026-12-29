@@ -84,9 +84,16 @@ async function send(action, data, success = 'Saved') {
   locked = true
   const original = server
   try {
-    await request(path() + '/' + action, data)
+    const saved = await request(path() + '/' + action, data)
     if (original === server) {
-      await load()
+      if (!saved.ok) throw Error('The server did not confirm this change.')
+      try {
+        await load()
+      } catch {
+        return toast('Saved, but the dashboard could not refresh. Reload before editing again.', true)
+      }
+      if (saved.revision != null && saved.revision !== g.revision)
+        return toast('Saved, then another change was made. Review the latest settings.', true)
       toast(success)
     }
   } catch (e) {
@@ -99,12 +106,17 @@ function page(title, info, ...nodes) {
   view.replaceChildren(el('h1', {}, title), p(info), ...nodes)
 }
 function settings(title, info, fields) {
+  const original = g.settings
+  const revision = g.revision
+  const delivery = el('p', { class: 'greeting-warning' })
+  let syncDM = original.welcomeDMText === original.welcomeText ||
+    original.welcomeDMText === g.defaultWelcomeDM
   const form = el(
     'form',
     {
       onsubmit: (e) => {
         e.preventDefault()
-        const values = { ...g.settings }
+        const values = { ...original }
         for (const [key, [, control]] of Object.entries(fields))
           values[key] =
             control.type === 'checkbox'
@@ -112,16 +124,42 @@ function settings(title, info, fields) {
               : control.type === 'number'
                 ? Number(control.value)
                 : control.value
-        send('settings', { settings: values, revision: g.revision })
+        send('settings', { settings: values, revision })
       },
     },
     grid(...Object.values(fields).map(([title, c]) => label(title, c))),
+    delivery,
     el(
       'div',
       { class: 'actions' },
       el('button', { class: 'primary', type: 'submit' }, 'Save changes'),
     ),
   )
+  form.oninput = (event) => {
+    form.dataset.unsaved = ''
+    if (event.target === fields.welcomeDMText?.[1]) syncDM = false
+    showDelivery()
+  }
+  function showDelivery() {
+    if (!fields.welcome) {
+      delivery.hidden = true
+      return
+    }
+    const enabled = fields.welcomeDM[1].checked
+    if (enabled && syncDM)
+      fields.welcomeDMText[1].value = fields.welcomeText[1].value
+    const publicPost = !!fields.welcome[1].value
+    const separate = fields.welcomeDMText[1].value !== fields.welcomeText[1].value
+    delivery.textContent = !publicPost && !enabled
+      ? 'Welcome is off. Select a channel or turn on private greetings.'
+      : enabled && separate
+        ? 'Check the private greeting. It can differ from the channel message.'
+        : !publicPost && enabled
+          ? 'DM only. Select a channel to post in the server.'
+          : ''
+    delivery.hidden = !delivery.textContent
+  }
+  showDelivery()
   form.lastChild.style.marginTop = '22px'
   page(title, info, box(form))
 }
@@ -813,6 +851,13 @@ function greetingPage() {
   const ping = toggle('welcomePing')
   const dm = toggle('welcomeDM')
   const privateText = area(settings.welcomeDMText)
+  const sameDM = el('input', {
+    type: 'checkbox',
+    checked: settings.welcomeDMText === settings.welcomeText ||
+      settings.welcomeDMText === g.defaultWelcomeDM,
+  })
+  const delivery = el('p', { class: 'greeting-warning', role: 'status' })
+  const dmText = () => sameDM.checked ? body.value : privateText.value
   const seconds = number(settings[kind + 'Seconds'], 0, 60)
   const editor = el('form', { class: 'greeting-editor' })
   const preview = el('div', { class: 'greeting-preview' })
@@ -835,6 +880,7 @@ function greetingPage() {
     label('Footer', footer),
   )
   const privateField = label('Private message', privateText)
+  const syncField = label('Use the welcome message for DMs', sameDM)
   const switcher = el('div', {
     class: 'event-switch',
     role: 'group',
@@ -987,8 +1033,18 @@ function greetingPage() {
     const useEmbed = style.value === 'embed'
     const showCard = style.value === 'card' && !image
     embed.hidden = style.value !== 'embed'
-    privateField.hidden = !dm.checked
-    privateText.disabled = !dm.checked
+    const privateOnly = welcome && dm.checked && !dest.value
+    syncField.hidden = !dm.checked
+    privateField.hidden = !dm.checked || sameDM.checked
+    privateText.disabled = privateField.hidden
+    delivery.textContent = !dest.value
+      ? privateOnly
+        ? 'DM only. Choose a channel above to post in the server.'
+        : 'No primary channel selected. Choose a channel to send this message.'
+      : welcome && dm.checked
+        ? sameDM.checked ? 'Channel and DM use the same text.' : 'The DM uses a separate message.'
+        : ''
+    delivery.hidden = !delivery.textContent
     addLink.disabled = fields.length >= 5
     fileName.textContent = newFile
       ? newFile.name
@@ -999,9 +1055,9 @@ function greetingPage() {
     remove.hidden = !image
     selected.textContent = dest.value
       ? dest.selectedOptions[0]?.textContent
-      : 'Channel disabled'
+      : privateOnly ? 'Private message' : 'Channel disabled'
     titlePreview.textContent = render(heading.value.trim() || title)
-    bodyPreview.textContent = render(body.value)
+    bodyPreview.textContent = render(privateOnly ? dmText() : body.value)
     footerPreview.textContent = render(footer.value.trim() || settings.footer)
     if (image && banner.getAttribute('src') !== image) banner.src = image
     if (!image) banner.removeAttribute('src')
@@ -1009,12 +1065,13 @@ function greetingPage() {
       bodyPreview,
       image ? banner : showCard ? memberCard : null,
     ].filter(Boolean)
-    if (useEmbed) {
+    if (privateOnly) message.replaceChildren(bodyPreview)
+    else if (useEmbed) {
       accent.replaceChildren(titlePreview, ...content, footerPreview)
       message.replaceChildren(accent)
     } else message.replaceChildren(...content)
     previewButtons.replaceChildren(
-      ...fields.map((f) =>
+      ...(privateOnly ? [] : fields).map((f) =>
         el('span', {}, f.name.value.trim() || 'Link', ' ↗'),
       ),
     )
@@ -1027,6 +1084,7 @@ function greetingPage() {
     'div',
     { class: 'greeting-controls' },
     grid(label(title + ' channel', dest), label('Message style', style)),
+    delivery,
     label('Message', body),
     tokens,
     embed,
@@ -1044,11 +1102,12 @@ function greetingPage() {
     ),
     el(
       'details',
-      { class: 'delivery-settings' },
+      { class: 'delivery-settings', open: welcome && dm.checked },
       el('summary', {}, 'Delivery options'),
       label('Delete after (seconds) · 0 keeps the message', seconds),
       welcome ? label('Notify the joining member with {user}', ping) : null,
       welcome ? label('Send a private greeting too', dm) : null,
+      welcome ? syncField : null,
       welcome ? privateField : null,
     ),
     extra.length
@@ -1097,7 +1156,7 @@ function greetingPage() {
         })),
       },
       ...(welcome
-        ? { dm: { enabled: dm.checked, text: privateText.value } }
+        ? { dm: { enabled: dm.checked, text: dm.checked ? dmText() : settings.welcomeDMText } }
         : {}),
     }
     const editable = [
@@ -1117,8 +1176,12 @@ function greetingPage() {
           reader.readAsDataURL(file)
         })
       }
-      if (serverPath === path() && editor.isConnected)
-        await send('greetings', data, title + ' saved for ' + g.name)
+      if (serverPath === path() && editor.isConnected) {
+        const target = dest.value
+          ? dest.selectedOptions[0].textContent + (welcome && dm.checked ? ' and DM' : '')
+          : welcome && dm.checked ? 'DM only' : 'primary channel disabled'
+        await send('greetings', data, title + ' saved for ' + g.name + ' · ' + target)
+      }
     } catch (err) {
       toast(err.message, true)
     } finally {

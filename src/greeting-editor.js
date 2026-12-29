@@ -130,7 +130,10 @@ export async function editGreeting(ctx, input) {
       perms?.has([P.ViewChannel, P.SendMessages]),
       'Vamp needs View Channel and Send Messages there.',
     )
-    check(perms.has(P.EmbedLinks), 'Vamp needs Embed Links in that channel.')
+    check(
+      v.style !== 'embed' || perms.has(P.EmbedLinks),
+      'Vamp needs Embed Links in that channel for embeds.',
+    )
     check(
       !(hasImage || v.style === 'card') || perms.has(P.AttachFiles),
       'Give Vamp Attach Files in that channel to use an image or card.',
@@ -157,7 +160,7 @@ export async function editGreeting(ctx, input) {
   }
   // Only the selected event changes. Commit the settings, artwork and links
   // together using the same optimistic revision check as other settings.
-  await update(ctx, patch, async (c) => {
+  return update(ctx, patch, async (c) => {
     await c.query(
       'INSERT INTO greeting_designs(guild,kind,design) VALUES($1,$2,$3) ON CONFLICT(guild,kind) DO UPDATE SET design=excluded.design',
       [g.id, k, v.design],

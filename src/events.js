@@ -44,16 +44,31 @@ function count(key, windowMs) {
 const cleanCounts = () => {
   for (const [k, v] of counts) if (v.until < Date.now()) counts.delete(k)
 }
-const warn = (e) => console.error('Bot event error:', e.name, e.code || '')
+// Never log Discord payloads, tokens, user text or HTTP request headers.
+const warn = (e, event = '') => {
+  const site = e?.stack?.match(/\/src\/([a-z-]+\.js:\d+:\d+)/)?.[1] || ''
+  const code = /^\d{1,6}$|^[A-Z_]{2,30}$/.test(String(e?.code)) ? e.code : ''
+  console.error('Bot event error:', event, e?.name || 'Error', code, site)
+}
+const discordErrors = new Map([
+  [10003, 'That channel is no longer available. Choose another channel.'],
+  [10007, 'That member is no longer in this server.'],
+  [10008, 'That message no longer exists.'],
+  [50001, 'Vamp cannot access that channel. Check View Channel.'],
+  [50007, 'Discord could not deliver that DM. Check your privacy settings.'],
+  [50013, 'Vamp is missing a permission. Check the channel and role order.'],
+  [50035, 'Discord rejected the message. Check its length, links and attachments.'],
+])
 const errorText = (e) =>
   e instanceof UserError
     ? e.message
     : e.name === 'ZodError'
       ? 'Check your inputs and try again.'
-      : 'Could not complete that action. Check permissions, channel settings and role order.'
-export async function interact(ctx, i) {
+      : discordErrors.get(e.code) ||
+        'Could not complete that action. Check the bot console for the failing command.'
+export async function interact(ctx, i, parsed) {
   const { db, g, ch, m } = ctx
-  if (i.isChatInputCommand()) return run({ ...ctx, ...parseSlash(i) })
+  if (i.isChatInputCommand()) return run({ ...ctx, ...(parsed || parseSlash(i)) })
   if (i.isModalSubmit?.() && i.customId === 'v:confession')
     return run({
       ...ctx,
@@ -62,7 +77,7 @@ export async function interact(ctx, i) {
       args: { text: i.fields.getTextInputValue('text') },
     })
   const kind = i.customId.slice(2)
-  check(i.message?.author.id === g.client.user.id, 'Invalid control.')
+  check(i.message?.author?.id === g.client.user.id, 'Invalid control.')
   if (i.isModalSubmit?.() && kind.startsWith('intake:')) {
     const [, mid, version, index] = kind.split(':')
     check(mid === i.message.id, 'Use the original panel.')
@@ -117,6 +132,8 @@ function payload(result) {
           embeds: result.embeds,
           components: result.components,
         }
+  if (data.content?.length > 2000)
+    data.content = data.content.slice(0, 1999) + '…'
   return { ...data, allowedMentions: safe }
 }
 async function deliver(result, send) {
@@ -168,9 +185,17 @@ async function message(db, conf, msg) {
       await earn(db, st, msg)
     return
   }
-  if (count('cmd:' + g.id + ':' + m.id, 5000) > 5) return
+  if (count('cmd:' + g.id + ':' + m.id, 5000) > 5) {
+    if (count('slow:' + g.id + ':' + m.id, 5000) === 1)
+      await ch.send({
+        content: 'Slow down a moment, then try again.',
+        allowedMentions: safe,
+      })
+    return
+  }
+  let cmd
   try {
-    let cmd = parsePrefix(msg.content, prefix)
+    cmd = parsePrefix(msg.content, prefix)
     if (!cmd && prefix === s.prefix) return
     if (!cmd)
       return ch.send({
@@ -237,7 +262,8 @@ async function message(db, conf, msg) {
       })
     } else await deliver(result, (data) => ch.send(data))
   } catch (e) {
-    if (!(e instanceof UserError)) warn(e)
+    if (!(e instanceof UserError))
+      warn(e, commands.has(cmd?.key) ? cmd.key : 'prefix')
     await ch.send({ content: errorText(e), allowedMentions: safe })
   }
 }
@@ -266,7 +292,7 @@ export function wire(client, db, conf) {
     client.on(event, (...args) =>
       Promise.resolve()
         .then(() => fn(...args))
-        .catch(warn),
+        .catch((error) => warn(error, event)),
     )
   handle(Events.MessageCreate, async (msg) => {
     if (
@@ -312,8 +338,8 @@ export function wire(client, db, conf) {
     await db.query(
       'DELETE FROM community_birthdays WHERE guild=$1 AND uid=$2',
       [m.guild.id, m.id],
-    )
-    await removeLink(db, m)
+    ).catch(warn)
+    await removeLink(db, m).catch(warn)
     await memberEvent(db, m, false)
   })
   handle(Events.GuildMemberUpdate, async (old, m) => {
@@ -400,6 +426,7 @@ export function wire(client, db, conf) {
   handle(Events.InteractionCreate, async (i) => {
     if (
       !i.inGuild() ||
+      (i.applicationId && i.applicationId !== client.user?.id) ||
       !(
         i.isChatInputCommand() ||
         (i.isModalSubmit() &&
@@ -419,9 +446,11 @@ export function wire(client, db, conf) {
     )
       return i.showModal(confessionForm())
     let hidden = true
+    let parsed
     if (i.isChatInputCommand()) {
       try {
-        hidden = commands.get(parseSlash(i).key)?.privateReply ?? true
+        parsed = parseSlash(i)
+        hidden = commands.get(parsed.key)?.privateReply ?? true
       } catch {
         return i.reply({
           content: 'This command is out of date. Try /help.',
@@ -466,6 +495,7 @@ export function wire(client, db, conf) {
             : null,
         },
         i,
+        parsed,
       )
       if (result?.modal) return await i.showModal(result.modal)
       if (confirmation && result)
@@ -475,7 +505,8 @@ export function wire(client, db, conf) {
             : { ...result, components: [] }
       await deliver(result, (data) => i.editReply(data))
     } catch (e) {
-      if (!(e instanceof UserError)) warn(e)
+      if (!(e instanceof UserError)) warn(e, parsed?.key || 'interaction')
+      if (e.code === 10062 || e.code === 40060) return
       const error = {
         content: errorText(e),
         allowedMentions: safe,

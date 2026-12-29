@@ -146,7 +146,7 @@ export async function run(ctx) {
   }
   if (key === 'ping') return 'Gateway: ' + g.client.ws.ping + ' ms'
   if (key === 'invite') return invite(conf.app)
-  if (key === 'dashboard') return conf.base + '/?server=' + gid
+  if (key === 'dashboard') return (conf.dashboard || conf.base) + '/?server=' + gid
   if (key === 'premium') {
     const paid = await personal(db, g.client, conf, uid)
     return [
@@ -157,7 +157,7 @@ export async function run(ctx) {
       st.premium
         ? 'Server Premium is active.'
         : 'Manage Server required to activate server benefits.',
-      'Dashboard: ' + conf.base + '/?server=' + gid + '#premium',
+      'Dashboard: ' + (conf.dashboard || conf.base) + '/?server=' + gid + '#premium',
       'Invite: ' + invite(conf.app),
     ].join('\n')
   }
