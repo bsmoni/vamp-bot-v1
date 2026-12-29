@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { readFileSync } from 'node:fs'
 import { settings, check } from './config.js'
-export async function openDB(url) {
+export async function openDB(url, { initialize = true } = {}) {
   const db = new pg.Pool({
     connectionString: url,
     max: 12,
@@ -10,6 +10,12 @@ export async function openDB(url) {
   })
   db.on('error', () => console.error('Database connection interrupted'))
   try {
+    // The separate web service uses the worker's existing schema. Never run
+    // DDL or take the worker lock on dashboard starts or cold wakes.
+    if (!initialize) {
+      await db.query('SELECT 1 FROM sessions LIMIT 0')
+      return db
+    }
     await transaction(db, async (c) => {
       await c.query("SELECT pg_advisory_xact_lock(hashtext('vamp:schema:v1'))")
       await c.query(
