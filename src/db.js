@@ -10,9 +10,12 @@ export async function openDB(url) {
   })
   db.on('error', () => console.error('Database connection interrupted'))
   try {
-    await db.query(
-      readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'),
-    )
+    await transaction(db, async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtext('vamp:schema:v1'))")
+      await c.query(
+        readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'),
+      )
+    })
   } catch (e) {
     await db.end()
     throw e
