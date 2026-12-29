@@ -466,29 +466,20 @@ li {
   }
 }
 
-/* Use the supplied artwork as a watermark, without modifying the file. */
+/* Keep the animated scene behind the dashboard, not the sign-in screen. */
 body {
   isolation: isolate;
   min-height: 100svh;
 }
 body:has(aside)::before {
   position: fixed;
-  left: 50%;
-  top: 52%;
-  width: min(88vh, 92vw, 940px);
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
+  inset: 0;
   z-index: -1;
   content: '';
   pointer-events: none;
-  background: url('/vamp-background.webp') center / contain no-repeat;
-  opacity: 0.22;
+  background: url('/vamp-background.gif') center / cover no-repeat;
+  opacity: 0.38;
   mix-blend-mode: screen;
-  mask-image: radial-gradient(
-    ellipse 48% 49% at center,
-    black 88%,
-    transparent 100%
-  );
 }
 body:has(aside) .box:not(.hero) {
   background: rgb(18 18 20 / 93%);
@@ -841,10 +832,13 @@ select option {
     margin-top: 16px;
   }
   body:has(aside)::before {
-    opacity: 0.16;
+    opacity: 0.28;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  body:has(aside)::before {
+    background-image: url('/vamp-background-still.webp');
+  }
   select,
   select::picker-icon {
     transition: none;
