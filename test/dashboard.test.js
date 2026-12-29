@@ -10,6 +10,7 @@ import {
 } from '../src/dashboard.js'
 import { openDB } from '../src/db.js'
 import { web } from '../src/web.js'
+import { config } from '../src/config.js'
 
 const bot = '100000000000000001'
 const uid = '100000000000000002'
@@ -98,6 +99,15 @@ test('Render uses the assigned HTTPS domain and rejects a missing proxy or insec
   assert.equal(conf.port, 10000)
   assert.throws(() => dashboardConfig({ ...env, TRUST_PROXY: '0' }))
   assert.throws(() => dashboardConfig({ ...env, RENDER_EXTERNAL_URL: '' }))
+})
+
+test('The bot can link to Render without changing its local OAuth origin', () => {
+  const vars = { ...env, DASHBOARD_URL: env.RENDER_EXTERNAL_URL }
+  assert.equal(config(vars).base, env.PUBLIC_URL)
+  assert.equal(config(vars).dashboard, env.RENDER_EXTERNAL_URL)
+  assert.equal(config(env).dashboard, env.PUBLIC_URL)
+  for (const url of ['http://example.com', 'https://user@example.com', 'https://example.com/a'])
+    assert.throws(() => config({ ...vars, DASHBOARD_URL: url }))
 })
 
 test('The standalone dashboard rejects a token for a different application', async (t) => {

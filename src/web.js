@@ -5,7 +5,9 @@ import { parseCookie, stringifySetCookie } from 'cookie'
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { check, id, invite, UserError, settings } from './config.js'
+import {
+  check, id, invite, UserError, settings, defaultWelcomeDM,
+} from './config.js'
 import { staff, live, visibleChannels, update, above } from './permissions.js'
 import { state, customize } from './db.js'
 import {
@@ -269,6 +271,7 @@ export function web(client, db, conf, access = {}) {
     res.json({
       name: g.name,
       settings: st.s,
+      defaultWelcomeDM,
       greetings,
       member: {
         display: m.displayName,
@@ -329,8 +332,8 @@ export function web(client, db, conf, access = {}) {
     '/api/g/:gid/greetings',
     express.json({ limit: '6mb', strict: true }),
     async (req, res) => {
-      await editGreeting(req.ctx, req.body)
-      res.json({ ok: true })
+      const revision = await editGreeting(req.ctx, req.body)
+      res.json({ ok: true, revision })
     },
   )
   app.use('/api/g/:gid', express.json({ limit: '1550kb', strict: true }))
@@ -359,7 +362,18 @@ export function web(client, db, conf, access = {}) {
           JSON.stringify(st.s.greetingRoutes),
         'Edit extra greeting channels using /config in Discord.',
       )
-      await update(ctx, data.settings)
+      for (const kind of ['welcome', 'goodbye']) {
+        const channel = data.settings[kind]
+        if (!channel || channel === st.s[kind]) continue
+        const extra = st.s.greetingRoutes.filter((r) => r.kind === kind)
+        check(
+          !extra.some((r) => r.channel === channel),
+          'That is already an extra greeting channel. Choose a different channel.',
+        )
+        check(extra.length < 5, 'Use up to five channels per event.')
+      }
+      const revision = await update(ctx, data.settings)
+      return res.json({ ok: true, revision })
     } else if (action === 'custom' || action === 'delete') {
       const c = validated(
         input.name,

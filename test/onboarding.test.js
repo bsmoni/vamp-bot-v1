@@ -8,6 +8,7 @@ import {
   ChannelType,
   MessageType,
   Events,
+  MessageFlags,
 } from 'discord.js'
 import { slash, parsePrefix, parseSlash, commands } from '../src/commands.js'
 import { run } from '../src/dispatch.js'
@@ -698,7 +699,9 @@ dbTest(
       ).status,
       400,
     )
-    assert.equal((await post(welcome)).status, 200)
+    const saved = await post(welcome)
+    assert.equal(saved.status, 200)
+    assert.deepEqual(await saved.json(), { ok: true, revision: 1 })
     const snapshot = await load()
     assert.equal(snapshot.greetings.welcome.format, 'gif')
     assert.equal(snapshot.greetings.goodbye.format, null)
@@ -728,6 +731,12 @@ dbTest(
         .label,
       'Twitch',
     )
+    ctx.me.permissions = new PermissionsBitField([P.ViewChannel, P.SendMessages])
+    const plain = await ctx.exec('welcome preview')
+    assert.equal(plain.text, 'Welcome Moni!')
+    assert.equal(plain.files, undefined)
+    assert.equal(plain.embeds, undefined)
+    ctx.me.permissions = all
     const png = await sharp({
       create: { width: 8, height: 4, channels: 3, background: 'black' },
     })
@@ -766,3 +775,120 @@ dbTest(
     assert.equal((await post({ ...welcome, revision: next + 2 })).status, 403)
   },
 )
+
+dbTest('Dashboard saves, slash commands and prefix messages share live guild settings', async (t) => {
+  // Exercise each command without hitting the production burst limit.
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { web } = await import('../src/web.js')
+  const { once } = await import('node:events')
+  const { db, ctx, other } = await scope(t)
+  const { g, m, ch, victim } = ctx
+  const base = 'http://127.0.0.1:3090'
+  ctx.me.displayAvatarURL = () => '/vamp.png'
+  g.client.ws = { ping: 24 }
+  const handlers = new Map()
+  const client = {
+    user: { id: bot },
+    guilds: { cache: new Collection([[g.id, g], [other.g.id, other.g]]) },
+    on: (event, fn) => handlers.set(event, fn),
+    once: () => {},
+  }
+  t.after(wire(client, db, { base, app: bot }))
+  await db.query(
+    "INSERT INTO sessions(hash,uid,username,csrf,expires,guilds) VALUES(encode(sha256('mock'::bytea),'hex'),$1,'Manager','csrf',now()+interval '1 hour',$2)",
+    [m.id, [g.id]],
+  )
+  const server = web(client, db, { base, app: bot }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/g/' + g.id
+  const headers = {
+    origin: base, cookie: 'vamp=mock', 'x-vamp-csrf': 'csrf',
+    'content-type': 'application/json',
+  }
+  const save = async (action, data) => {
+    const res = await fetch(api + '/' + action, {
+      headers, method: 'POST', body: JSON.stringify(data),
+    })
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const send = async (content, who = m) => {
+    now += 1100
+    const before = ctx.posts.size
+    await handlers.get(Events.MessageCreate)({
+      guild: g, member: who, author: who.user, channel: ch, content,
+    })
+    return ctx.posts.size === before ? null : ctx.posts.last().payload
+  }
+  const slashCommand = async (commandName, options = {}, who = m) => {
+    now += 1100
+    let reply, deferred
+    await handlers.get(Events.InteractionCreate)({
+      applicationId: bot, commandName, guild: g, user: who.user, channel: ch,
+      inGuild: () => true, isChatInputCommand: () => true,
+      isButton: () => false, isStringSelectMenu: () => false,
+      options: {
+        getSubcommand: () => null, getSubcommandGroup: () => null,
+        getString: (key) => options[key] ?? null,
+        getChannel: () => ch, getInteger: () => null,
+      },
+      deferReply: async function (data) {
+        deferred = data
+        this.deferred = true
+      },
+      editReply: async (data) => { reply = data },
+    })
+    assert.ok(deferred)
+    assert.ok(reply)
+    return { ...reply, flags: deferred.flags }
+  }
+  assert.equal((await save('settings', {
+    revision: 0, settings: { ...ctx.st.s, prefix: '!!' },
+  })).revision, 1)
+  assert.equal(await send(',ping'), null)
+  assert.equal((await send('!!ping')).content, 'Gateway: 24 ms')
+  assert.equal((await slashCommand('ping')).content, 'Gateway: 24 ms')
+  assert.equal((await save('custom', { name: 'rules', body: 'Rules for {user}' })).ok, true)
+  assert.equal((await send('!!rules')).content, 'Rules for Moni')
+  assert.equal((await slashCommand('run', { name: 'rules' })).content, 'Rules for Moni')
+  assert.equal((await slashCommand('prefix', { symbol: '-' })).flags, MessageFlags.Ephemeral)
+  assert.equal((await send('-ping')).content, 'Gateway: 24 ms')
+  assert.match((await slashCommand('welcome', { text: 'Denied' }, victim)).content, /ManageGuild/)
+  assert.equal((await state(db, g.id)).s.welcome, '')
+  const data = {
+    revision: 2, kind: 'welcome', channel: '', style: 'embed', text: 'Fresh {user}',
+    design: { title: '', footer: '', links: [] }, seconds: 0, ping: false,
+    dm: { enabled: true, text: 'Fresh {user}' },
+  }
+  assert.equal((await save('greetings', data)).revision, 3)
+  const dms = []
+  victim.send = async (payload) => dms.push(payload.content)
+  assert.match((await send('-welcome preview')).content, /Fresh Moni/)
+  assert.equal(dms.length, 0)
+  const before = ctx.posts.size
+  await handlers.get(Events.GuildMemberAdd)(victim)
+  assert.deepEqual(dms, ['Fresh Moni'])
+  assert.equal(ctx.posts.size, before)
+  const welcome = await slashCommand('welcome', { style: 'text', text: 'New {user}' })
+  assert.match(welcome.content, /saved for/)
+  assert.equal(welcome.flags, MessageFlags.Ephemeral)
+  await handlers.get(Events.GuildMemberAdd)(victim)
+  assert.equal(ctx.posts.last().payload.content, 'New Moni')
+  assert.deepEqual(dms, ['Fresh Moni', 'New Moni'])
+  assert.equal((await save('greetings', {
+    ...data, revision: 4, channel: ch.id, text: 'Again {user}', dm: { enabled: true, text: 'Personal {user}' },
+  })).revision, 5)
+  assert.match((await send('-welcome view')).content, /Again/)
+  await handlers.get(Events.GuildMemberAdd)(victim)
+  assert.equal(ctx.posts.last().payload.embeds[0].data.description, 'Again Moni')
+  assert.equal(dms.at(-1), 'Personal Moni')
+  const goodbye = await slashCommand('goodbye', { style: 'text', text: 'Bye {user}' })
+  assert.match(goodbye.content, /saved for/)
+  await handlers.get(Events.GuildMemberRemove)(victim)
+  assert.equal(ctx.posts.last().payload.content, 'Bye Moni')
+  assert.equal((await state(db, other.g.id)).s.prefix, ',')
+  assert.equal((await state(db, other.g.id)).s.welcome, '')
+  assert.equal(await other.exec('customs'), 'No custom commands yet.')
+})

@@ -56,7 +56,7 @@ async function setup(ctx) {
       ' kbps • ' +
       (s.voiceLimit || 'Unlimited') +
       ' seats\nEdit voice settings: ' +
-      conf.base +
+      (conf.dashboard || conf.base) +
       '/?server=' +
       g.id +
       '#voice'
@@ -186,7 +186,7 @@ export async function room(ctx) {
   const { db, g, m, st, args, key } = ctx
   if (['vm-setup', 'vm-menu', 'vm-panel', 'vm-reset'].includes(key))
     return exclusive('setup' + g.id, () => setup(ctx))
-  const c = m.voice.channel
+  const c = m.voice?.channel
   check(c?.type === T.GuildVoice, 'Join a Vamp room first.')
   return exclusive(c.id, async () => {
     const {

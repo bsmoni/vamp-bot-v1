@@ -43,7 +43,7 @@ async function start() {
     if (client.user.id !== conf.app) process.exit(1)
     console.log(
       'Vamp ready. Dashboard:',
-      conf.base,
+      conf.dashboard,
       'Invite:',
       invite(conf.app),
     )
@@ -56,7 +56,7 @@ async function start() {
   async function shutdown() {
     clear()
     server.close()
-    for (const gid of players.keys()) stop(gid)
+    await Promise.allSettled([...players.keys()].map(stop))
     await client.destroy()
     lock.release()
     await db.end()

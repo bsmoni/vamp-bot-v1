@@ -813,7 +813,7 @@ export function parsePrefix(input, p) {
         key !== 'purge')
         ? words.splice(0).join(' ')
         : words.shift()
-    if (val === '-' && a.optional) continue
+    if (val === '-' && a.optional && key !== 'prefix') continue
     if (!val) {
       check(a.optional, 'Use ' + usage(c, p))
       continue
@@ -849,16 +849,29 @@ export function parsePrefix(input, p) {
   return { key, args }
 }
 export function parseSlash(i) {
-  const parts = [
-    i.options.getSubcommandGroup(false),
-    i.options.getSubcommand(false),
-  ].filter(Boolean)
-  const { key } = resolve(i.commandName, parts),
-    c = commands.get(key),
+  // Discord supplies an exact command path. Prefix shortcuts such as bare
+  // "welcome" -> "welcome menu" must never rewrite a slash command.
+  const group = i.options.getSubcommandGroup(false)
+  const sub = i.options.getSubcommand(false)
+  let key = i.commandName
+  if (group || sub) {
+    let branch = has(groups, key) ? groups[key] : null
+    if (group) branch = branch && has(branch, group) ? branch[group] : null
+    check(
+      branch && typeof branch === 'object' && has(branch, sub),
+      'Command is unavailable.',
+    )
+    key = branch[sub]
+  } else check(!has(groups, key), 'Choose a subcommand.')
+  const c = commands.get(key),
     args = {}
   check(c, 'Command is unavailable.')
   for (const a of c.args) {
     const v = i.options['get' + a.type]?.(a.key, !a.optional)
+    check(
+      a.optional || v != null,
+      'Missing ' + a.key + '. Please reopen the command.',
+    )
     if (v != null)
       args[a.key] = a.type === 'Attachment' ? v : typeof v === 'object' ? v.id : v
   }

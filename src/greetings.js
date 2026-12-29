@@ -3,7 +3,7 @@ import {
   ButtonStyle,
   PermissionFlagsBits as P,
 } from 'discord.js'
-import { check, safe } from './config.js'
+import { check, safe, defaultWelcomeDM } from './config.js'
 import { card, clean, log, row } from './common.js'
 import { greetingDesign } from './greeting-editor.js'
 import { update, textChannel } from './permissions.js'
@@ -128,11 +128,11 @@ export async function greet(db, st, m, kind) {
   const [image, design] = channels.length ? await visuals(db, g.id, kind) : []
   const jobs = channels.map(async (r) => {
     const c = g.channels.cache.get(r.channel)
-    if (
-      !textChannel(c) ||
-      !c.permissionsFor(g.members.me)?.has([P.ViewChannel, P.SendMessages])
+    check(textChannel(c), 'The greeting channel is unavailable.')
+    check(
+      c.permissionsFor(g.members.me)?.has([P.ViewChannel, P.SendMessages]),
+      'Vamp needs View Channel and Send Messages.',
     )
-      return
     if (kind !== 'goodbye' && !c.permissionsFor(m)?.has(P.ViewChannel)) return
     const perms = c.permissionsFor(g.members.me)
     const primary = r.channel === s[kind]
@@ -163,11 +163,11 @@ export async function greet(db, st, m, kind) {
   })
   if (kind === 'welcome' && s.welcomeDM)
     jobs.push(
-      m
-        .send({
+      Promise.resolve()
+        .then(() => m.send({
           content: greetingText(s.welcomeDMText, g, m),
           allowedMentions: safe,
-        })
+        }))
         .catch(() => null),
     )
   const results = await Promise.allSettled(jobs)
@@ -177,7 +177,7 @@ export async function greet(db, st, m, kind) {
       g,
       s,
       m.id,
-      'A ' + kind + ' message failed. Check channel permissions.',
+      'A ' + kind + ' message failed. Check the channel and Vamp’s permissions.',
     )
 }
 function primary(route) {
@@ -213,9 +213,12 @@ export async function greetings(ctx) {
   }
   if (key === 'welcome-dm') {
     check(['on', 'off'].includes(a.setting), 'Use on or off.')
+    const text = a.text ||
+      (a.setting === 'on' && s.welcomeDMText === defaultWelcomeDM ? s.welcomeText : null)
+    check(!text || text.length <= 400, 'Use up to 400 characters.')
     await update(ctx, {
       welcomeDM: a.setting === 'on',
-      ...(a.text ? { welcomeDMText: a.text } : {}),
+      ...(text ? { welcomeDMText: text } : {}),
     })
     return (
       'Welcome DMs ' +
@@ -239,25 +242,40 @@ export async function greetings(ctx) {
           (r.ping ? ' • member ping' : '') +
           (r.seconds ? ' • deletes after ' + r.seconds + 's' : ''),
       )
-    if (kind === 'welcome')
+    if (kind === 'welcome') {
+      if (!list.length) result.push('No public welcome channel set.')
       result.push('Welcome DMs: ' + (s.welcomeDM ? 'On' : 'Off'))
+    }
     return lines(result, 'No ' + kind + ' channels set.')
   }
   if (key.endsWith('-view') || key.endsWith('-preview')) {
     const r = a.channel ? existing : list[0]
+    if (!a.channel && !r && kind === 'welcome' && s.welcomeDM)
+      return key.endsWith('-view')
+        ? 'Private welcome only (no public channel)\n' + clean(s.welcomeDMText)
+        : 'Private welcome preview (not sent)\n' +
+          greetingText(s.welcomeDMText, g, m)
     check(r, 'No saved template. Set a channel first.')
     text(ctx, r.channel)
     if (key.endsWith('-view'))
       return 'Template in <#' + r.channel + '>\n' + clean(r.text)
     const [image, design] = await visuals(ctx.db, g.id, kind)
     const primary = r.channel === s[kind]
+    const perms = ctx.ch.permissionsFor(g.members.me)
+    const canAttach = perms?.has(P.AttachFiles)
+    const canEmbed = perms?.has(P.EmbedLinks)
+    const preview =
+      (r.style === 'embed' && !canEmbed) ||
+      (r.style === 'card' && !canAttach && !canEmbed)
+        ? { ...r, style: 'text' }
+        : r
     const payload = await greetingPayload(
       s,
       g,
       m,
-      r,
+      preview,
       true,
-      kind === 'welcome' || primary ? image : null,
+      canAttach && (kind === 'welcome' || primary) ? image : null,
       primary ? design : null,
     )
     return {
@@ -292,8 +310,8 @@ export async function greetings(ctx) {
   check(a.channel, 'Choose a channel.')
   const dest = text(ctx, a.channel, P.ViewChannel)
   check(
-    dest.permissionsFor(g.members.me)?.has([P.SendMessages, P.EmbedLinks]),
-    'Vamp needs Send Messages and Embed Links.',
+    dest.permissionsFor(g.members.me)?.has(P.SendMessages),
+    'Vamp needs Send Messages there.',
   )
   check(!a.pingable || ['on', 'off'].includes(a.pingable), 'Choose on or off.')
   check(existing || list.length < 5, 'Use up to five channels per event.')
@@ -311,14 +329,21 @@ export async function greetings(ctx) {
       kind === 'welcome' &&
       (a.pingable ? a.pingable === 'on' : !!existing?.ping),
   }
+  check(route.text.length <= 400, 'Use up to 400 characters.')
   const patch = {
     greetingRoutes: s.greetingRoutes.filter(
       (r) => r.kind !== kind || r.channel !== a.channel,
     ),
   }
-  if (kind !== 'boosts' && (!s[kind] || s[kind] === a.channel))
+  if (kind !== 'boosts' && (!s[kind] || s[kind] === a.channel)) {
     Object.assign(patch, primary(route))
-  else patch.greetingRoutes.push(route)
+    if (
+      kind === 'welcome' &&
+      s.welcomeDM &&
+      [defaultWelcomeDM, s.welcomeText].includes(s.welcomeDMText)
+    )
+      patch.welcomeDMText = route.text
+  } else patch.greetingRoutes.push(route)
   await update(ctx, patch)
   return (
     titles[kind] +

@@ -95,7 +95,8 @@ export function verifySettings(g, m, s, old = {}) {
     'category',
     'lobby',
   ]) {
-    if (!s[k] || s[k] === old[k]) continue
+    if (!s[k] || (s[k] === old[k] && s[k + 'Style'] === old[k + 'Style']))
+      continue
     const c = g.channels.cache.get(s[k])
     const type =
       k === 'category'
@@ -107,10 +108,11 @@ export function verifySettings(g, m, s, old = {}) {
       c?.type === type && c.permissionsFor(m)?.has(P.ViewChannel),
       'Select a visible ' + k + ' channel.',
     )
-    const needed =
-      type === T.GuildText
-        ? [P.ViewChannel, P.SendMessages, P.EmbedLinks]
-        : [P.ViewChannel, P.ManageChannels]
+    const needed = type === T.GuildText
+      ? [P.ViewChannel, P.SendMessages]
+      : [P.ViewChannel, P.ManageChannels]
+    if (type === T.GuildText && !['text', 'card'].includes(s[k + 'Style']))
+      needed.push(P.EmbedLinks)
     check(
       c.permissionsFor(me)?.has(needed),
       'Vamp needs more permissions in ' + c.name + '.',
@@ -153,6 +155,7 @@ export async function update(ctx, patch, after = null) {
   verifySettings(g, m, s, st.s)
   if (s.autorole !== st.s.autorole) ctx.autoAuthor = s.autorole ? m.id : ''
   await saveSettings(db, g.id, m.id, s, st.revision, ctx.autoAuthor, after)
+  return st.revision + 1
 }
 export function visibleChannels(g, m) {
   return g.channels.cache
