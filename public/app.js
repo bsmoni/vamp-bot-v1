@@ -820,10 +820,13 @@ function greetingRenderer(member) {
     'guild.name': g.name,
     'guild.member_count': member.count,
   }
-  return (str) =>
-    str.replace(/\{([\w.]+)\}/g, (match, key) =>
-      Object.hasOwn(values, key) ? String(values[key]) : match,
-    )
+  const channels = new Map(g.channels.filter(c => c.type === 0).map(c => [c.id, c.name]))
+  const tokens = /\{([\w.]+)\}|<#(\d{17,20})>|(?:^|(?<=[\s([,;]))#?(\d{17,20})(?=$|[\s.,;:!?)}\]])/g
+  return (str) => str.replace(tokens, (match, key, mention, channelId) => {
+    const id = mention || channelId
+    if (id) return channels.has(id) ? '#' + channels.get(id) : match
+    return Object.hasOwn(values, key) ? String(values[key]) : match
+  })
 }
 function greetingPage() {
   const draft = takeDraft('greetings')
@@ -985,22 +988,28 @@ function greetingPage() {
   }
   design.links.forEach(appendLink)
   const tokens = el('div', { class: 'tokens' })
-  for (const token of ['{user}', '{server}', '{server.memberCount}']) {
-    tokens.append(
-      button(token, () => {
-        if (
-          body.value.length -
-            (body.selectionEnd - body.selectionStart) +
-            token.length >
-          body.maxLength
-        )
-          return toast('Keep the message under 400 characters.', true)
-        body.setRangeText(token, body.selectionStart, body.selectionEnd, 'end')
-        body.focus()
-        changed()
-      }),
-    )
+  function insertToken(token) {
+    const start = body.selectionStart, end = body.selectionEnd
+    if (body.value.length - (end - start) + token.length > body.maxLength)
+      return toast('Keep the message at 400 characters or less.', true)
+    body.setRangeText(token, start, end, 'end')
+    body.focus()
+    changed()
   }
+  for (const token of ['{user}', '{server}', '{server.memberCount}']) {
+    tokens.append(button(token, () => insertToken(token)))
+  }
+  const insertChannel = channel(0, '', 'Insert channel link')
+  insertChannel.setAttribute('aria-label', 'Insert channel link')
+  insertChannel.onchange = (event) => {
+    event.stopPropagation()
+    if (!insertChannel.value) return
+    const mention = '<#' + insertChannel.value + '>'
+    insertChannel.value = ''
+    insertToken(mention)
+  }
+  insertChannel.oninput = (event) => event.stopPropagation()
+  tokens.append(insertChannel)
   const render = greetingRenderer(member)
   const selected = el('div', { class: 'preview-destination' })
   const bodyPreview = el('div', { class: 'preview-text' })
