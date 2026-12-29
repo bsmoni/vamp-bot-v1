@@ -23,7 +23,7 @@ import { textChannel, live } from './permissions.js'
 import { state } from './db.js'
 import { safe, UserError, check } from './config.js'
 import { log } from './common.js'
-import { click, manageTicket } from './tickets.js'
+import { click, manageTicket, ticketAction } from './tickets.js'
 import { enter, publish } from './draws.js'
 import { onVoice, recoverRooms } from './voice.js'
 import { vmButtons } from './voice-commands.js'
@@ -62,17 +62,45 @@ export async function interact(ctx, i) {
       args: { text: i.fields.getTextInputValue('text') },
     })
   const kind = i.customId.slice(2)
-  check(i.message.author.id === g.client.user.id, 'Invalid control.')
+  check(i.message?.author.id === g.client.user.id, 'Invalid control.')
+  if (i.isModalSubmit?.() && kind.startsWith('intake:')) {
+    const [, mid, version, index] = kind.split(':')
+    check(mid === i.message.id, 'Use the original panel.')
+    const layout =
+      i.message.components[0]?.components[0]?.type === 2
+        ? 'buttons'
+        : 'dropdown'
+    const result = await ticketAction(
+      ctx,
+      mid,
+      index,
+      version,
+      layout,
+      i.fields,
+    )
+    check(!result.modal, 'This ticket form has changed. Try again.')
+    return result
+  }
+  if (
+    i.isStringSelectMenu() &&
+    (kind === 'ticket' || kind.startsWith('ticket:'))
+  )
+    return ticketAction(ctx, i.message.id, i.values[0], kind.split(':')[1])
+  if (i.isButton() && kind.startsWith('ticket:')) {
+    const [, version, index] = kind.split(':')
+    return ticketAction(ctx, i.message.id, index, version, 'buttons')
+  }
   if (i.isStringSelectMenu() && kind === 'rd')
     return roleClick(ctx, i.message.id, 'dropdown', i.values[0])
   if (i.isButton() && kind.startsWith('rb:'))
     return roleClick(ctx, i.message.id, 'button', kind.slice(3))
-  if (i.isStringSelectMenu() && kind === 'ticket')
-    return click(ctx, i.message.id, kind, i.values[0])
   if (i.isButton()) {
     if (kind === 'toggle') return click(ctx, i.message.id, kind)
-    if (['claim', 'close'].includes(kind))
-      return manageTicket({ ...ctx, key: kind })
+    if (['claim', 'unclaim', 'close'].includes(kind))
+      return manageTicket({ ...ctx, key: kind, confirmClose: kind === 'close' })
+    if (kind === 'confirm-ticket-close')
+      return manageTicket({ ...ctx, key: 'close' })
+    if (kind === 'cancel-ticket-close') return 'Ticket kept open.'
     if (kind === 'enter') return enter(db, g.id, ch.id, i.message.id, m.id)
     if (kind.startsWith('vm-') && vmButtons.includes(kind.slice(3)))
       return run({ ...ctx, key: kind, args: {} })
@@ -374,7 +402,9 @@ export function wire(client, db, conf) {
       !i.inGuild() ||
       !(
         i.isChatInputCommand() ||
-        (i.isModalSubmit() && i.customId === 'v:confession') ||
+        (i.isModalSubmit() &&
+          (i.customId === 'v:confession' ||
+            i.customId.startsWith('v:intake:'))) ||
         ((i.isButton() || i.isStringSelectMenu()) &&
           i.customId.startsWith('v:'))
       )
@@ -399,7 +429,15 @@ export function wire(client, db, conf) {
         })
       }
     }
-    await i.deferReply(hidden ? { flags: MessageFlags.Ephemeral } : {})
+    const panelClick =
+      (i.isButton() || i.isStringSelectMenu()) &&
+      /^v:ticket(?::|$)/.test(i.customId)
+    const confirmation =
+      i.isButton() &&
+      ['v:confirm-ticket-close', 'v:cancel-ticket-close'].includes(i.customId)
+    if (confirmation) await i.deferUpdate()
+    else if (!panelClick)
+      await i.deferReply(hidden ? { flags: MessageFlags.Ephemeral } : {})
     try {
       check(
         g &&
@@ -415,11 +453,36 @@ export function wire(client, db, conf) {
       )
       const m = await live(g, i.user.id),
         st = await state(db, g.id)
-      const result = await interact({ db, g, ch, m, st, conf }, i)
+      let result = await interact(
+        {
+          db,
+          g,
+          ch,
+          m,
+          st,
+          conf,
+          onOpen: panelClick
+            ? () => i.deferReply({ flags: MessageFlags.Ephemeral })
+            : null,
+        },
+        i,
+      )
+      if (result?.modal) return await i.showModal(result.modal)
+      if (confirmation && result)
+        result =
+          typeof result === 'string'
+            ? { text: result, components: [] }
+            : { ...result, components: [] }
       await deliver(result, (data) => i.editReply(data))
     } catch (e) {
       if (!(e instanceof UserError)) warn(e)
-      await i.editReply({ content: errorText(e), allowedMentions: safe })
+      const error = {
+        content: errorText(e),
+        allowedMentions: safe,
+        components: [],
+      }
+      if (i.deferred || i.replied) await i.editReply(error)
+      else await i.reply({ ...error, flags: MessageFlags.Ephemeral })
     }
   })
   async function refresh(g) {

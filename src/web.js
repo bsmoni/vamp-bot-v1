@@ -8,7 +8,14 @@ import { z } from 'zod'
 import { check, id, invite, UserError, settings } from './config.js'
 import { staff, live, visibleChannels, update, above } from './permissions.js'
 import { state, customize } from './db.js'
-import { publishPanel, removePanel } from './tickets.js'
+import {
+  publishPanel,
+  removePanel,
+  editPanel,
+  manageTicket,
+} from './tickets.js'
+import { canLog, ticketReady } from './ticket-panels.js'
+import { PermissionFlagsBits as P } from 'discord.js'
 import { brand, storeLink, personal, linkPremium } from './subscription.js'
 import { validated, slash } from './commands.js'
 import { editGreeting, greetingInfo } from './greeting-editor.js'
@@ -237,7 +244,8 @@ export function web(client, db, conf, access = {}) {
   app.get('/api/g/:gid', async (req, res) => {
     const { g, m, st } = req.ctx
     const channels = visibleChannels(g, m)
-    const [greetings, cmds, panels, activity] = await Promise.all([
+    const ticketVersion = await ticketReady(db)
+    const [greetings, cmds, panels, activity, tickets] = await Promise.all([
       greetingInfo(db, g.id),
       db.query('SELECT name,body FROM responses WHERE guild=$1 ORDER BY name', [
         g.id,
@@ -248,6 +256,12 @@ export function web(client, db, conf, access = {}) {
       ),
       db.query(
         'SELECT action,created,actor FROM audit WHERE guild=$1 ORDER BY id DESC LIMIT 30',
+        [g.id],
+      ),
+      db.query(
+        'SELECT channel,uid,claimant,created,closing,' +
+          (ticketVersion ? "policy->>'claims' AS claims" : 'NULL AS claims') +
+          ' FROM tickets WHERE guild=$1 AND channel IS NOT NULL ORDER BY created DESC',
         [g.id],
       ),
     ])
@@ -281,6 +295,21 @@ export function web(client, db, conf, access = {}) {
       },
       commands: cmds.rows,
       panels: panels.rows.filter((p) => visible.has(p.channel)),
+      ticketEditorReady: ticketVersion,
+      ticketLogs: channels
+        .filter((c) => canLog(g, g.channels.cache.get(c.id)))
+        .map((c) => c.id),
+      tickets: tickets.rows.flatMap((t) => {
+        const perm = g.channels.cache.get(t.channel)?.permissionsFor(m)
+        if (!perm?.has([P.ViewChannel, P.ReadMessageHistory])) return []
+        return [
+          {
+            ...t,
+            claims: t.claims !== 'false',
+            canClose: perm.has(P.ManageChannels),
+          },
+        ]
+      }),
       activity: activity.rows,
       rate: g.maximumBitrate / 1000,
     })
@@ -343,10 +372,31 @@ export function web(client, db, conf, access = {}) {
         c.name,
         action === 'delete' ? null : c.body,
       )
-    } else if (action === 'panel') await publishPanel(ctx, input)
-    else if (action === 'remove-panel')
-      await removePanel(ctx, id.parse(input.message))
-    else if (action === 'profile') await brand(ctx, input)
+    } else if (action === 'panel' || action === 'edit-panel') {
+      const ready = await ticketReady(db)
+      check(ready, 'Update and restart the bot on OriHost first.')
+      if (action === 'panel') await publishPanel(ctx, input)
+      else await editPanel(ctx, input)
+    } else if (action === 'remove-panel') {
+      await removePanel(ctx, id.parse(input.message), input.version)
+    } else if (action === 'ticket-action') {
+      const { channel, key } = z
+        .object({ channel: id, key: z.enum(['claim', 'unclaim', 'close']) })
+        .strict()
+        .parse(input)
+      const ch = g.channels.cache.get(channel)
+      check(
+        ch?.permissionsFor(m)?.has([P.ViewChannel, P.ReadMessageHistory]),
+        'You need access to this ticket.',
+      )
+      if (key === 'close')
+        check(
+          ch.permissionsFor(m)?.has(P.ManageChannels),
+          'Manage Channels is required to close tickets here.',
+        )
+      const result = await manageTicket({ ...ctx, ch, key })
+      if (result.after) await result.after()
+    } else if (action === 'profile') await brand(ctx, input)
     else if (action === 'refresh') {
       check(conf.sku, 'Checkout is not configured.')
       await personal(db, client, conf, m.id, true)

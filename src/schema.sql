@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS tickets (
  closing boolean NOT NULL DEFAULT false, created timestamptz DEFAULT now(),
  route text NOT NULL DEFAULT 'default', PRIMARY KEY(guild,uid,route)
 );
+-- Snapshot ticket controls on creation so panel edits never change old tickets.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS policy jsonb NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS panels (
  guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE, message text PRIMARY KEY,
  channel text NOT NULL, kind text NOT NULL, role text, author text NOT NULL, data jsonb

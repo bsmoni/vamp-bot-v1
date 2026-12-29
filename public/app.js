@@ -741,61 +741,59 @@ function commandPage() {
     results,
   )
 }
+let ticketView = 'panels'
+const ticketVersion = (a) => a.data.revision || 'legacy'
+function ticketSwitch(name, active, handler) {
+  const b = button(name, handler)
+  b.setAttribute('aria-pressed', String(active))
+  return b
+}
 function ticketPage() {
-  const title = input('Support', 100),
-    description = area('Choose a topic to open a private ticket.', 1200)
-  const dest = channel(0, '', 'Select channel'),
-    options = []
-  const container = el('div')
-  const add = () => {
-    if (options.length === 25) return toast('Maximum 25 options.', true)
-    const f = {
-      label: input('', 60),
-      description: input('', 90),
-      category: channel(4, s().category, 'Choose category'),
-      support: select(g.roles, s().support, 'Choose staff role'),
-    }
-    const group = el(
+  const switcher = el('div', {
+    class: 'event-switch',
+    role: 'group',
+    ariaLabel: 'Ticket view',
+  })
+  for (const [id, name] of [
+    ['panels', 'Panels'],
+    ['queue', 'Open tickets (' + g.tickets.length + ')'],
+  ])
+    switcher.append(
+      ticketSwitch(name, ticketView === id, () => {
+        if (locked || ticketView === id) return
+        if (
+          view.querySelector('form[data-unsaved]') &&
+          !confirm('Discard unsaved changes?')
+        )
+          return
+        ticketView = id
+        ticketPage()
+      }),
+    )
+  const head = el(
+    'div',
+    { class: 'greeting-head' },
+    el('h1', {}, 'Ticket panels'),
+    switcher,
+  )
+  view.replaceChildren(head)
+  if (ticketView === 'queue') return ticketQueue()
+  if (!g.ticketEditorReady)
+    view.append(
+      box(
+        p(
+          'Update and restart Vamp on OriHost, then reload this page to enable the ticket editor.',
+        ),
+      ),
+    )
+  const list = box(
+    el(
       'div',
-      { class: 'options' },
-      el(
-        'div',
-        { class: 'actions' },
-        el('h3', {}, 'Ticket type'),
-        button('Remove', () => {
-          options.splice(options.indexOf(f), 1)
-          group.remove()
-        }),
-      ),
-      grid(
-        label('Label', f.label),
-        label('Short description', f.description),
-        label('Private category', f.category),
-        label('Support role', f.support),
-      ),
-    )
-    options.push(f)
-    container.append(group)
-  }
-  add()
-  const submit = () => {
-    const data = {
-      title: title.value,
-      description: description.value,
-      channel: dest.value,
-      options: options.map((f) =>
-        Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.value])),
-      ),
-    }
-    if (
-      !data.channel ||
-      !data.options.length ||
-      data.options.some((o) => !o.label || !o.category || !o.support)
-    )
-      return toast('Select a channel and complete each ticket type.', true)
-    send('panel', data, 'Panel posted.')
-  }
-  const list = box(h('Published panels'))
+      { class: 'social-header' },
+      h('Published panels'),
+      button('New panel', () => ticketEditor(null), 'primary'),
+    ),
+  )
   if (!g.panels.length) list.append(p('No panels posted yet.'))
   for (const a of g.panels) {
     const name = g.channels.find((c) => c.id === a.channel)?.name
@@ -814,33 +812,726 @@ function ticketPage() {
       },
       a.data.title + ' · #' + name + ' ↗',
     )
+    const paused = !!a.data.paused
+    const actions = el(
+      'div',
+      { class: 'actions' },
+      button('Edit', () => ticketEditor(a)),
+      button('Duplicate', () => ticketEditor(a, true)),
+      button(paused ? 'Resume' : 'Pause', () => {
+        if (
+          !confirm(
+            (paused ? 'Resume' : 'Pause') +
+              ' new tickets for “' +
+              a.data.title +
+              '”? Open tickets stay active.',
+          )
+        )
+          return
+        send(
+          'edit-panel',
+          {
+            message: a.message,
+            version: ticketVersion(a),
+            data: { ...a.data, paused: !paused },
+          },
+          paused ? 'Panel resumed.' : 'New tickets paused.',
+        )
+      }),
+      button('Remove', () => {
+        if (
+          confirm(
+            'Delete “' +
+              a.data.title +
+              '” from Discord? Open tickets will stay open.',
+          )
+        )
+          send(
+            'remove-panel',
+            { message: a.message, version: ticketVersion(a) },
+            'Panel removed.',
+          )
+      }),
+    )
+    if (!g.ticketEditorReady)
+      for (const b of actions.children) b.disabled = true
     list.append(
-      line(
-        el('div', {}, link, p(a.data.options.map((o) => o.label).join(' · '))),
-        button('Remove', () => {
-          if (confirm('Remove this panel? Open tickets will stay open.'))
-            send('remove-panel', { message: a.message }, 'Panel removed.')
-        }),
+      el(
+        'div',
+        { class: 'line ticket-row' },
+        el(
+          'div',
+          {},
+          link,
+          el(
+            'span',
+            { class: 'panel-state' + (paused ? ' paused' : '') },
+            paused ? 'Paused' : 'Active',
+          ),
+          p(a.data.options.map((o) => o.label).join(' · ')),
+        ),
+        actions,
       ),
     )
   }
-  page(
-    'Ticket panels',
-    'Post multiple dropdowns. Each choice can send requests to a different team.',
+  view.append(list)
+  if (!g.panels.length && g.ticketEditorReady) ticketEditor(null)
+  else if (!g.ticketEditorReady) list.querySelector('button').disabled = true
+}
+function ticketQueue() {
+  const filter = input('', 100, 'search')
+  filter.placeholder = 'Search by channel, member ID or staff ID'
+  const status = select(
+    [
+      { id: 'unclaimed', name: 'Unclaimed' },
+      { id: 'mine', name: 'Claimed by me' },
+      { id: 'claimed', name: 'Claimed' },
+    ],
+    '',
+    'All tickets',
+  )
+  const list = el('div')
+  const refresh = button('Refresh', async () => {
+    if (locked) return
+    locked = true
+    try {
+      await load()
+    } catch (e) {
+      toast(e.message, true)
+    } finally {
+      locked = false
+    }
+  })
+  view.append(
     box(
-      h('New dropdown'),
-      grid(label('Post in', dest), label('Panel title', title)),
-      label('Panel message', description),
-      container,
+      grid(label('Find a ticket', filter), label('Status', status)),
+      list,
+      refresh,
+    ),
+  )
+  const drawQueue = () => {
+    list.replaceChildren()
+    for (const t of g.tickets) {
+      const name = g.channels.find((c) => c.id === t.channel)?.name
+      if (
+        (status.value === 'mine' && t.claimant !== g.member.id) ||
+        (status.value === 'claimed' && !t.claimant) ||
+        (status.value === 'unclaimed' && t.claimant)
+      )
+        continue
+      if (
+        ![name, t.uid, t.claimant]
+          .join(' ')
+          .toLowerCase()
+          .includes(filter.value.toLowerCase().trim())
+      )
+        continue
+      const actions = el('div', { class: 'actions' })
+      const run = (key, msg) =>
+        send('ticket-action', { channel: t.channel, key }, msg)
+      if (!t.closing) {
+        if (t.claims && t.claimant === g.member.id)
+          actions.append(
+            button('Unclaim', () => run('unclaim', 'Ticket released.')),
+          )
+        else if (t.claims && !t.claimant)
+          actions.append(button('Claim', () => run('claim', 'Ticket claimed.')))
+        if (t.canClose)
+          actions.append(
+            button('Close', () => {
+              if (
+                confirm(
+                  'Close #' +
+                    name +
+                    ' and permanently delete this channel? Only the configured transcript, if any, will remain.',
+                )
+              )
+                run('close', 'Ticket closed.')
+            }),
+          )
+      }
+      list.append(
+        el(
+          'div',
+          { class: 'line ticket-row' },
+          el(
+            'div',
+            {},
+            el(
+              'a',
+              {
+                href:
+                  'https://discord.com/channels/' + server + '/' + t.channel,
+                target: '_blank',
+                rel: 'noopener',
+              },
+              '#' + name + ' ↗',
+            ),
+            p(
+              'Opened by ' +
+                t.uid +
+                ' · ' +
+                new Date(t.created).toLocaleString(),
+            ),
+            p(
+              t.closing
+                ? 'Closing…'
+                : t.claimant
+                  ? 'Claimed by ' +
+                    (t.claimant === g.member.id ? 'you' : t.claimant)
+                  : t.claims
+                    ? 'Unclaimed'
+                    : 'Claims disabled',
+            ),
+          ),
+          actions,
+        ),
+      )
+    }
+    if (!list.childElementCount)
+      list.append(p('No matching tickets you can access.'))
+  }
+  filter.oninput = status.onchange = drawQueue
+  drawQueue()
+}
+const presets = [
+  {
+    name: 'General support',
+    emoji: '💬',
+    opening: 'Hi {user}! Tell us what you need help with.',
+    questions: ['How can we help?'],
+  },
+  {
+    name: 'Purchase',
+    emoji: '🛍️',
+    opening:
+      'Hi {user}! A staff member will check your order. Never share payment details.',
+    questions: [
+      'What did you purchase?',
+      'Order reference (no payment details)',
+    ],
+  },
+  {
+    name: 'Report',
+    emoji: '🚩',
+    opening: 'Thanks for reporting this. Please attach any evidence here.',
+    questions: ['Who are you reporting?', 'What happened?'],
+  },
+  {
+    name: 'Staff application',
+    emoji: '📋',
+    opening: 'Thanks for applying, {user}! The team will review your answers.',
+    questions: [
+      'Which position are you applying for?',
+      'What experience do you have?',
+      'When are you available?',
+    ],
+  },
+  {
+    name: 'Appeal',
+    emoji: '⚖️',
+    opening: 'A staff member will review your appeal.',
+    questions: [
+      'What decision are you appealing?',
+      'Why should we reconsider?',
+    ],
+  },
+]
+function ticketEditor(existing, duplicate = false) {
+  if (locked || !g.ticketEditorReady) return
+  const source = existing?.data || {},
+    editing = existing && !duplicate
+  const form = el('form', { class: 'ticket-editor' })
+  const heading = el(
+    'div',
+    { class: 'social-header' },
+    h(editing ? 'Edit panel' : duplicate ? 'Duplicate panel' : 'New panel'),
+    button('Cancel', () => {
+      if (
+        form.hasAttribute('data-unsaved') &&
+        !confirm('Discard unsaved changes?')
+      )
+        return
+      ticketPage()
+    }),
+  )
+  const dest = channel(0, duplicate ? '' : source.channel, 'Select channel')
+  dest.required = true
+  dest.disabled = !!editing
+  const title = input(source.title || 'Support', 100)
+  const description = area(
+    source.description || 'Choose a topic to open a private ticket.',
+    1200,
+  )
+  const mode = select(
+    [
+      { id: 'dropdown', name: 'Dropdown' },
+      { id: 'buttons', name: 'Buttons' },
+    ],
+    source.layout || 'dropdown',
+    null,
+  )
+  const placeholder = input(source.placeholder || 'Select a ticket type', 100)
+  const color = input(source.color || s().color, 7, 'color')
+  const footer = input(source.footer || '', 100)
+  footer.placeholder = s().footer
+  const image = input(source.image || '', 512, 'url')
+  image.placeholder = 'https://…'
+  image.pattern = 'https://.+'
+  const transcript = select(
+    [
+      { id: 'off', name: 'Do not save a transcript' },
+      ...g.channels
+        .filter((c) => g.ticketLogs.includes(c.id))
+        .map((c) => ({ id: c.id, name: '# ' + c.name })),
+    ],
+    source.transcript,
+    s().log
+      ? 'Server log · #' +
+          (g.channels.find((c) => c.id === s().log)?.name || 'Unavailable')
+      : 'Server log · not configured',
+  )
+  const limit = number(source.limit || 0, 0, 25)
+  const checkBox = (value) => el('input', { type: 'checkbox', checked: value })
+  const close = checkBox(source.allowClose !== false),
+    claims = checkBox(source.claims !== false)
+  const paused = checkBox(!duplicate && !!source.paused)
+  const placeholderField = label('Dropdown prompt', placeholder)
+  const types = el('div', { class: 'ticket-types' })
+  const rows = []
+  const preview = el('aside', { class: 'greeting-preview ticket-preview' })
+  const preset = select(
+    presets.map((p, i) => ({ id: String(i), name: p.name })),
+    '',
+    'Custom type',
+  )
+  const add = button('Add ticket type', () => {
+    const selected = presets[preset.value]
+    const data = selected
+      ? {
+          ...selected,
+          label: selected.name,
+          name: '',
+          questions: selected.questions.map((label, i) => ({
+            label,
+            required: true,
+            long: i === selected.questions.length - 1,
+          })),
+        }
+      : {}
+    preset.value = ''
+    addType(data, true)
+  })
+  const selectStyle = (v) =>
+    select(
+      [
+        ['secondary', 'Gray'],
+        ['primary', 'Blue'],
+        ['success', 'Green'],
+        ['danger', 'Red'],
+      ].map(([id, name]) => ({ id, name })),
+      v || 'secondary',
+      null,
+    )
+  title.required = description.required = placeholder.required = true
+  function changed() {
+    form.dataset.unsaved = ''
+    redraw()
+  }
+  function addType(o, focus = false) {
+    if (rows.length >= 25)
+      return toast('A panel can have up to 25 ticket types.', true)
+    const f = {
+      label: input(o.label || '', 60),
+      emoji: input(o.emoji || '', 32),
+      description: input(o.description || '', 90),
+      style: selectStyle(o.style),
+      category: channel(4, o.category || s().category, 'Choose category'),
+      support: select(g.roles, o.support || s().support, 'Choose support role'),
+      requiredRole: select(g.roles, o.requiredRole, 'Everyone'),
+      ping: checkBox(!!o.ping),
+      name: input(o.name || '', 48),
+      opening: area(o.opening || '', 900),
+    }
+    f.label.required = f.category.required = f.support.required = true
+    f.label.placeholder = 'General support'
+    f.emoji.placeholder = '🎫'
+    f.name.placeholder = '{type}-{id}'
+    f.opening.placeholder = 'Hi {user}! How can we help?'
+    const type = { f, key: editing ? o.key : undefined, questions: [] }
+    const questions = el('div', { class: 'ticket-questions' })
+    const summary = el('summary', {}, o.label || 'New ticket type')
+    const qAdd = button('Add question', () =>
+      question({ required: true }, true),
+    )
+    const qCount = el('span', { class: 'small' })
+    const question = (item, focus = false) => {
+      if (type.questions.length >= 5) return
+      const field = input(item.label || '', 45)
+      field.required = true
+      field.placeholder = 'What do you need help with?'
+      const required = checkBox(item.required)
+      const format = select(
+        [
+          { id: 'short', name: 'Short answer' },
+          { id: 'long', name: 'Paragraph' },
+        ],
+        item.long ? 'long' : 'short',
+        null,
+      )
+      const q = { field, required, format }
+      const del = button('Remove', () => {
+        type.questions.splice(type.questions.indexOf(q), 1)
+        q.node.remove()
+        changed()
+      })
+      q.node = el(
+        'div',
+        { class: 'ticket-question' },
+        label('Question', field),
+        el(
+          'div',
+          { class: 'actions' },
+          label('Required', required),
+          format,
+          del,
+        ),
+      )
+      format.setAttribute('aria-label', 'Answer length')
+      type.questions.push(q)
+      questions.append(q.node)
+      if (focus) {
+        field.focus()
+        changed()
+      }
+    }
+    for (const q of o.questions || []) question(q)
+    const move = (step) => {
+      const i = rows.indexOf(type)
+      if (i + step < 0 || i + step >= rows.length) return
+      const other = rows[i + step]
+      rows[i] = other
+      rows[i + step] = type
+      if (step === -1) other.node.before(type.node)
+      else other.node.after(type.node)
+      changed()
+    }
+    const up = button('Move up', () => move(-1)),
+      down = button('Move down', () => move(1))
+    const drop = button('Remove type', () => {
+      if (rows.length === 1) return
+      if (
+        (f.label.value || type.questions.length) &&
+        !confirm('Remove this ticket type? Its open tickets will stay open.')
+      )
+        return
+      rows.splice(rows.indexOf(type), 1)
+      type.node.remove()
+      changed()
+    })
+    const desc = label('Short description', f.description),
+      style = label('Button color', f.style)
+    const details = el(
+      'details',
+      { class: 'ticket-options' },
+      el('summary', {}, 'Access & opening message'),
+      grid(
+        label('Required member role', f.requiredRole),
+        label('Channel name', f.name),
+      ),
+      p('Use {type}, {user} or {id} in channel names.'),
+      label('First message in the ticket', f.opening),
+      p('Use {user} and {server} to personalize the message.'),
+      label('Notify the support role', f.ping),
+    )
+    const formDetails = el(
+      'details',
+      { class: 'ticket-options' },
+      el('summary', {}, 'Intake form ', qCount),
+      p(
+        'Ask up to five questions before opening a ticket. Answers appear in the private channel.',
+      ),
+      questions,
+      qAdd,
+    )
+    type.node = el(
+      'details',
+      { class: 'ticket-type', open: focus || !o.label },
+      summary,
       el(
         'div',
-        { class: 'actions' },
-        button('Add ticket type', add),
-        button('Post panel', submit, 'primary'),
+        { class: 'type-fields' },
+        grid(
+          label('Label', f.label),
+          label('Emoji', f.emoji),
+          desc,
+          style,
+          label('Private category', f.category),
+          label('Support role', f.support),
+        ),
+        details,
+        formDetails,
+        el('div', { class: 'actions' }, up, down, drop),
       ),
+    )
+    Object.assign(type, { desc, style, summary, up, down, drop, qAdd, qCount })
+    rows.push(type)
+    types.append(type.node)
+    if (focus) {
+      f.label.focus()
+      changed()
+    }
+  }
+  const original = source.options || [{}]
+  original.forEach((o, i) => addType({ ...o, key: o.key ?? String(i) }))
+  const redraw = () => {
+    const buttons = mode.value === 'buttons'
+    placeholderField.hidden = buttons
+    placeholder.disabled = buttons
+    add.disabled = rows.length >= 25
+    for (const [i, t] of rows.entries()) {
+      t.summary.textContent = (
+        t.f.emoji.value +
+        ' ' +
+        (t.f.label.value || 'New ticket type')
+      ).trim()
+      t.desc.hidden = buttons
+      t.style.hidden = !buttons
+      t.up.disabled = i === 0
+      t.down.disabled = i === rows.length - 1
+      t.drop.disabled = rows.length === 1
+      t.qAdd.disabled = t.questions.length === 5
+      t.qCount.textContent = t.questions.length
+        ? '(' + t.questions.length + ')'
+        : ''
+    }
+    const destination = dest.selectedOptions[0]?.textContent
+    const embed = el(
+      'div',
+      { class: 'preview-embed' },
+      el('strong', {}, title.value),
+      el(
+        'span',
+        { class: 'preview-text' },
+        description.value +
+          (paused.checked
+            ? '\n\nTickets are paused.'
+            : transcript.value === 'off'
+              ? ''
+              : '\n\nClosing may send a transcript to the private staff log.'),
+      ),
+      el('span', { class: 'preview-footer' }, footer.value || s().footer),
+    )
+    embed.style.borderColor = color.value
+    if (image.value) {
+      // Only preview Discord-hosted files. Never contact arbitrary URLs from the dashboard.
+      if (/^https:\/\/cdn\.discordapp\.com\/attachments\//i.test(image.value))
+        embed.insertBefore(
+          el('img', {
+            class: 'preview-art',
+            src: image.value,
+            alt: 'Panel image',
+            referrerPolicy: 'no-referrer',
+          }),
+          embed.lastChild,
+        )
+      else
+        embed.insertBefore(
+          el('span', { class: 'small' }, 'Image will appear in Discord.'),
+          embed.lastChild,
+        )
+    }
+    const options = el('div', { class: 'ticket-preview-options' })
+    if (buttons) {
+      for (const t of rows)
+        options.append(
+          el(
+            'span',
+            { class: 'ticket-chip ' + t.f.style.value },
+            t.summary.textContent,
+          ),
+        )
+    } else {
+      const menu = el(
+        'details',
+        { class: 'menu-preview', open: true },
+        el('summary', {}, placeholder.value || 'Select a ticket type'),
+      )
+      for (const t of rows)
+        menu.append(
+          el(
+            'div',
+            {},
+            t.summary.textContent,
+            t.f.description.value
+              ? el('small', {}, t.f.description.value)
+              : null,
+          ),
+        )
+      options.append(menu)
+    }
+    preview.replaceChildren(
+      el(
+        'div',
+        { class: 'preview-top' },
+        h('Panel preview'),
+        el(
+          'span',
+          { class: 'preview-destination' },
+          dest.value ? destination : 'No channel selected',
+        ),
+      ),
+      el(
+        'div',
+        { class: 'preview-header' },
+        el('img', { src: g.profile.avatar, alt: '' }),
+        el('strong', {}, g.profile.nick || 'Vamp'),
+        el('span', {}, 'APP'),
+      ),
+      el('div', { class: 'preview-message' }, embed, options),
+    )
+    const withQuestions = rows.filter((t) => t.questions.length)
+    if (withQuestions.length) {
+      const forms = el(
+        'details',
+        { class: 'ticket-options' },
+        el('summary', {}, 'Preview intake forms'),
+      )
+      for (const t of withQuestions)
+        forms.append(
+          el(
+            'div',
+            { class: 'intake-preview' },
+            el('strong', {}, t.summary.textContent),
+            ...t.questions.map((q) =>
+              el(
+                'span',
+                {},
+                (q.field.value || 'Question') +
+                  (q.required.checked ? ' *' : ''),
+              ),
+            ),
+          ),
+        )
+      preview.append(forms)
+    }
+  }
+  const appearance = el(
+    'details',
+    { class: 'ticket-options' },
+    el('summary', {}, 'Embed style & image'),
+    grid(label('Accent color', color), label('Footer', footer)),
+    label('Image or GIF URL', image),
+    p(
+      'Use a direct HTTPS image link. Only Discord attachments are shown in the preview.',
     ),
-    list,
   )
+  const settings = el(
+    'details',
+    { class: 'ticket-options' },
+    el('summary', {}, 'Ticket rules & transcripts'),
+    grid(
+      label('Transcript destination', transcript),
+      label('Open tickets per member · 0 = no panel limit', limit),
+    ),
+    p(
+      'One open ticket per type. Transcripts contain the last 100 messages. Use a private staff channel.',
+    ),
+    label('Allow staff to claim and unclaim', claims),
+    label('Allow the opener to close their own ticket', close),
+    label('Pause new tickets', paused),
+  )
+  const submit = el(
+    'button',
+    { type: 'submit', class: 'primary' },
+    editing ? 'Save changes' : 'Post panel',
+  )
+  const controls = el(
+    'div',
+    { class: 'greeting-controls ticket-controls' },
+    heading,
+    grid(label('Post in', dest), label('Layout', mode)),
+    label('Panel title', title),
+    label('Panel message', description),
+    placeholderField,
+    appearance,
+    settings,
+    el(
+      'div',
+      { class: 'social-header' },
+      el('h3', {}, 'Ticket types'),
+      el('span', { class: 'small' }, 'Up to 25'),
+    ),
+    types,
+    el('div', { class: 'type-add' }, label('Start from', preset), add),
+    el('div', { class: 'actions' }, submit),
+  )
+  form.append(controls, preview)
+  form.oninput = form.onchange = changed
+  preset.oninput = preset.onchange = (e) => e.stopPropagation()
+  form.addEventListener(
+    'invalid',
+    (event) => {
+      let parent = event.target.parentElement
+      while (parent && parent !== form) {
+        if (parent.tagName === 'DETAILS') parent.open = true
+        parent = parent.parentElement
+      }
+    },
+    true,
+  )
+  form.onsubmit = (e) => {
+    e.preventDefault()
+    const options = rows.map(({ f, questions, key }) => ({
+      key,
+      label: f.label.value.trim(),
+      description: mode.value === 'buttons' ? '' : f.description.value,
+      category: f.category.value,
+      support: f.support.value,
+      emoji: f.emoji.value,
+      style: f.style.value,
+      requiredRole: f.requiredRole.value,
+      ping: f.ping.checked,
+      opening: f.opening.value,
+      name: f.name.value,
+      questions: questions.map((q) => ({
+        label: q.field.value.trim(),
+        required: q.required.checked,
+        long: q.format.value === 'long',
+      })),
+    }))
+    if (
+      new Set(options.map((o) => o.label.toLowerCase())).size !== options.length
+    )
+      return toast('Give each ticket type a different label.', true)
+    const data = {
+      channel: dest.value,
+      title: title.value,
+      description: description.value,
+      layout: mode.value,
+      placeholder: placeholder.value || 'Select a ticket type',
+      image: image.value,
+      footer: footer.value,
+      color: color.value,
+      transcript: transcript.value,
+      limit: Number(limit.value),
+      allowClose: close.checked,
+      claims: claims.checked,
+      paused: paused.checked,
+      options,
+    }
+    if (editing)
+      send(
+        'edit-panel',
+        { message: existing.message, version: ticketVersion(existing), data },
+        'Updated the original Discord panel.',
+      )
+    else send('panel', data, 'Panel posted.')
+  }
+  redraw()
+  view.querySelector('.box')?.remove()
+  view.append(form)
+  window.scrollTo(0, 0)
 }
 function premiumPage() {
   const cta = el('div', { class: 'actions' })
@@ -1088,6 +1779,7 @@ async function init() {
       return
     }
     greetingKind = 'welcome'
+    ticketView = 'panels'
     server = list.value
     g = null
     view.replaceChildren(p('Loading server…'))

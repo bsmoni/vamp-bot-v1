@@ -3,6 +3,7 @@ import express from 'express'
 import { web } from './web.js'
 import { settings } from './config.js'
 import { slash } from './commands.js'
+import { panelData } from './ticket-panels.js'
 import { readGreetingFile } from './welcome-upload.js'
 const demo = express()
 const fake = { app: '100000000000000000', base: 'http://127.0.0.1:3090' }
@@ -59,7 +60,39 @@ const data = servers.map((g, i) => ({
   images: {},
   profile: { nick: 'Vamp', avatar: '/vamp.png' },
   commands: [{ name: 'rules', body: 'Read the server rules before you play.' }],
-  panels: [],
+  ticketEditorReady: true,
+  ticketLogs: [channels[2].id],
+  tickets: i
+    ? []
+    : [
+        {
+          channel: channels[1].id,
+          uid: '100000000000000017',
+          created: new Date(),
+          claimant: null,
+          claims: true,
+          canClose: true,
+        },
+      ],
+  panels: i
+    ? []
+    : [
+        {
+          channel: channels[0].id,
+          message: '100000000000000455',
+          data: {
+            channel: channels[0].id,
+            title: 'Support',
+            description: 'Choose a topic to open a private ticket.',
+            options: ['General support', 'Purchase'].map((label) => ({
+              label,
+              description: '',
+              category: channels[4].id,
+              support: roles[0].id,
+            })),
+          },
+        },
+      ],
   activity: [],
 }))
 demo.get('/api/me', (_, res) =>
@@ -153,12 +186,23 @@ demo.post('/api/g/:id/:action', async (req, res) => {
       }
       break
     case 'panel':
-      g.panels.push({
-        message: String(Date.now()),
-        channel: v.channel,
-        data: v,
-      })
+    case 'edit-panel': {
+      const result = panelData.safeParse(v.data || v)
+      if (!result.success)
+        return res.status(400).json({ error: 'Check the panel settings.' })
+      const next = result.data
+      const message = v.message || String(Date.now())
+      g.panels = g.panels.filter((p) => p.message !== message)
+      g.panels.push({ message, channel: next.channel, data: next })
       break
+    }
+    case 'ticket-action': {
+      const t = g.tickets.find((t) => t.channel === v.channel)
+      if (!t) return res.sendStatus(404)
+      if (v.key === 'close') g.tickets = g.tickets.filter((x) => x !== t)
+      else t.claimant = v.key === 'claim' ? g.member.id : null
+      break
+    }
     case 'remove-panel':
       g.panels = g.panels.filter((p) => p.message !== v.message)
       break
