@@ -108,6 +108,55 @@ test('The standalone dashboard rejects a token for a different application', asy
   )
 })
 
+test('Startup hints identify settings, never their contents', () => {
+  for (const key of [
+    'DISCORD_CLIENT_ID',
+    'DISCORD_TOKEN',
+    'DISCORD_CLIENT_SECRET',
+    'DATABASE_URL',
+  ]) {
+    assert.throws(
+      () => dashboardConfig({ ...env, [key]: ' ' }),
+      new RegExp('Missing ' + key),
+    )
+  }
+  assert.throws(
+    () => dashboardConfig({ ...env, TRUST_PROXY: '' }),
+    /TRUST_PROXY/,
+  )
+  assert.throws(
+    () =>
+      dashboardConfig({ ...env, PUBLIC_URL: 'bad', RENDER_EXTERNAL_URL: '' }),
+    /HTTPS/,
+  )
+  assert.throws(
+    () => dashboardConfig({ ...env, DATABASE_URL: 'PRIVATE_VALUE' }),
+    (err) =>
+      err.message.includes('DATABASE_URL') &&
+      !err.message.includes('PRIVATE_VALUE'),
+  )
+  assert.equal(
+    dashboardConfig({ ...env, DISCORD_TOKEN: '  test-only  ' }).token,
+    'test-only',
+  )
+})
+
+test('Discord rejection is distinguished from an outage without logging raw errors', async (t) => {
+  const { client } = fixture(t)
+  for (const [status, hint] of [
+    [401, /DISCORD_TOKEN/],
+    [503, /Could not reach Discord/],
+  ]) {
+    client.rest.get = async () => {
+      throw Object.assign(new Error('PRIVATE_VALUE'), { status })
+    }
+    await assert.rejects(
+      dashboardAccess(client, conf),
+      (err) => hint.test(err.message) && !err.message.includes('PRIVATE_VALUE'),
+    )
+  }
+})
+
 test(
   'Dashboard starts alongside a locked bot worker without running migrations',
   {
