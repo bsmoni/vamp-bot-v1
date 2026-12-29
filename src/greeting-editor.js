@@ -15,6 +15,7 @@ const link = z
       .refine((value) => {
         if (
           !/^https:\/\/[^/]/i.test(value) ||
+          /^https:\/\/[^/?#]*:\//i.test(value) ||
           /[\s\\]/.test(value) ||
           [...value].some((ch) => ch.charCodeAt(0) < 32)
         )

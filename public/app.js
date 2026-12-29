@@ -367,6 +367,8 @@ const freshDraft = (kind) => {
 }
 function validUrl(value) {
   if (!/^https:\/\/[^/]/i.test(value) || /[\s\\]/.test(value)) return false
+  // URL() can silently drop an empty port in a pasted www.https:// address.
+  if (/^https:\/\/[^/?#]*:\//i.test(value)) return false
   try {
     const u = new URL(value)
     return !u.port && !u.username && !u.password && u.hostname.includes('.') &&
@@ -958,6 +960,14 @@ function greetingPage() {
     url.setAttribute('aria-label', 'Link URL')
     name.required = url.required = true
     url.pattern = 'https://.+'
+    const checkLink = () => {
+      const value = url.value.trim()
+      url.setCustomValidity(value && !validUrl(value)
+        ? 'Enter one complete link, like https://example.com. Do not put www. before https://.'
+        : '')
+    }
+    url.addEventListener('input', checkLink)
+    checkLink()
     const item = { name, url }
     const del = button('Remove', () => {
       item.row.remove()
