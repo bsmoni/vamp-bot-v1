@@ -28,8 +28,9 @@ async function discord(path, opts) {
   check(r.ok, 'Discord login failed. Please try again.')
   return r.json()
 }
-export function web(client, db, conf) {
+export function web(client, db, conf, access = {}) {
   const app = express()
+  const ready = access.ready ?? (() => client.isReady())
   app.disable('x-powered-by')
   if (conf.proxy) app.set('trust proxy', 1)
   app.use(
@@ -70,7 +71,8 @@ export function web(client, db, conf) {
     )
   app.get('/health', async (_, res) => {
     await db.query('SELECT 1')
-    res.status(client.isReady() ? 200 : 503).json({ ready: client.isReady() })
+    const online = ready()
+    res.status(online ? 200 : 503).json({ ready: online })
   })
   app.use(
     rateLimit({
@@ -175,7 +177,8 @@ export function web(client, db, conf) {
   app.get('/api/me', async (req, res) => {
     const u = req.user
     const servers = []
-    if (u)
+    if (u && access.servers) servers.push(...(await access.servers(u)))
+    else if (u)
       for (const gid of u.guilds) {
         const g = client.guilds.cache.get(gid)
         if (!g?.available) continue
@@ -197,7 +200,7 @@ export function web(client, db, conf) {
       user: u?.username,
       csrf: u?.csrf,
       servers,
-      ready: client.isReady(),
+      ready: ready(),
       commands: slash().map((c) => ({
         name: c.name,
         description: c.description,
@@ -213,10 +216,17 @@ export function web(client, db, conf) {
     res.json({ ok: true })
   })
   app.use('/api/g/:gid', async (req, res, next) => {
-    const g = client.guilds.cache.get(req.params.gid)
-    if (!req.user?.guilds.includes(req.params.gid) || !g?.available)
+    const gid = req.params.gid
+    if (!req.user?.guilds.includes(gid))
       return res.status(403).json({ error: 'No access to this server.' })
-    const m = await live(g, req.user.uid).catch(() => null)
+    const g = access.guild
+      ? await access.guild(gid, req.user.uid)
+      : client.guilds.cache.get(gid)
+    if (!g?.available)
+      return res.status(403).json({ error: 'No access to this server.' })
+    const m = access.guild
+      ? g.members.cache.get(req.user.uid)
+      : await live(g, req.user.uid).catch(() => null)
     if (!staff(m))
       return res.status(403).json({ error: 'Manage Server is required.' })
     req.ctx = { g, m, db, conf, st: await state(db, g.id) }
