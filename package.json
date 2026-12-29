@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/main.js",
+    "dashboard": "node --env-file-if-exists=.env src/dashboard.js",
     "register": "node --env-file-if-exists=.env src/register.js",
     "check": "node --env-file-if-exists=.env src/check.js",
     "premium": "node --env-file-if-exists=.env src/premium.js",
