@@ -7,6 +7,7 @@ let me,
   notice,
   locked = false
 let greetingKind = 'welcome'
+let handoff = null
 const el = (tag, props = {}, ...nodes) => {
   const n = document.createElement(tag)
   for (const [key, v] of Object.entries(props))
@@ -149,10 +150,14 @@ const tabs = {
               g.panels.length +
               ' ticket panels',
           ),
-          button(
-            g.premium ? 'Customize profile' : 'View Premium',
-            () => go('premium'),
-            'primary',
+          el(
+            'div',
+            { class: 'actions hero-actions' },
+            button('Open Builder', () => go('builder'), 'primary'),
+            button(
+              g.premium ? 'Customize profile' : 'View Premium',
+              () => go('premium'),
+            ),
           ),
         ),
         el('img', { src: '/vamp.png', alt: '' }),
@@ -179,6 +184,7 @@ const tabs = {
       )
     },
   ],
+  builder: ['Builder', builderPage],
   settings: [
     'Server settings',
     () =>
@@ -293,14 +299,502 @@ const tabs = {
   commands: ['Command list', commandPage],
   premium: ['Premium', premiumPage],
 }
+// Drafts stay in this tab. Only the existing server editors can save or post.
+function takeDraft(target) {
+  const draft = handoff
+  handoff = null
+  return draft?.server === server && draft.target === target ? draft.value : null
+}
+
+const templates = {
+  announcement: ['Announcement', 'Community update', 'Here’s what’s new in our server.\n\nShare your news here.'],
+  welcome: ['Welcome', 'Welcome to {server}', 'Hey {user}, you’re member #{server.memberCount}! Start with the rules and come say hello.'],
+  goodbye: ['Goodbye', 'Until next time', 'We’ll miss you, {user}. Thanks for being part of {server}.'],
+  ticket: ['Ticket', 'How can we help?', 'Choose a topic below to open a private ticket with our team.'],
+  rules: ['Rules', 'Community rules', 'Be respectful. Keep conversations in the right channels. Contact staff if you need help.'],
+  event: ['Event', 'Community night', 'Join us in voice this Friday. Bring a friend and let us know if you’re coming!'],
+  blank: ['Blank', '', ''],
+}
+const isGreeting = (kind) => kind === 'welcome' || kind === 'goodbye'
+const standaloneMessage = (kind) => !isGreeting(kind) && kind !== 'ticket'
+const limits = (kind) => isGreeting(kind) ? [120, 400, 100] : kind === 'ticket' ? [100, 1200, 100] : [256, 4096, 2048]
+const freshDraft = (kind) => {
+  const [, title, description] = templates[kind]
+  return {
+    kind, title, description, footer: g?.settings.footer || 'Vamp',
+    color: isGreeting(kind) ? g?.settings.color || '#e6e6e6' : '#e35f72',
+    image: '', thumbnail: '', author: '', content: '', url: '',
+    timestamp: '', fields: [], links: [],
+  }
+}
+function validUrl(value) {
+  if (!/^https:\/\/[^/]/i.test(value) || /[\s\\]/.test(value)) return false
+  try {
+    const u = new URL(value)
+    return !u.port && !u.username && !u.password && u.hostname.includes('.') &&
+      !u.hostname.endsWith('.') && !/^[\d.]+$/.test(u.hostname) && u.href.length <= 512
+  } catch {
+    return false
+  }
+}
+function validateDraft(d) {
+  if (!d || !Object.hasOwn(templates, d.kind)) return 'Choose a template.'
+  const [title, body, footer] = limits(d.kind)
+  const check = (v, length) => typeof v === 'string' && v.length <= length
+  if (!check(d.title, title) || !check(d.description, body) || !check(d.footer, footer) ||
+      !check(d.content, 2000) || !check(d.author, 256) ||
+      !check(d.color, 7) || !/^#[\da-f]{6}$/i.test(d.color) ||
+      (d.timestamp && (!check(d.timestamp, 30) || !Number.isFinite(Date.parse(d.timestamp)))) ||
+      !Array.isArray(d.fields) || d.fields.length > 25 ||
+      !Array.isArray(d.links) || d.links.length > 5 ||
+      d.fields.some(f => !f || !check(f.name, 256) || !check(f.value, 1024) || typeof f.inline !== 'boolean') ||
+      d.links.some(l => !l || !check(l.label, 50) || !check(l.url, 512)) ||
+      ![d.url, d.image, d.thumbnail].every(v => check(v, 512))) return 'Check the message lengths and format.'
+  if ((isGreeting(d.kind) || d.kind === 'ticket') &&
+      (d.content || d.author || d.url || d.thumbnail || d.timestamp || d.fields.length ||
+        (d.kind === 'ticket' ? d.links.length : d.image))) return 'This template has unsupported fields.'
+  if (typeof d.timestamp !== 'string') return 'Invalid timestamp.'
+  if (d.url && !d.title.trim()) return 'Add a title for the title link.'
+  if ([d.url, d.image, d.thumbnail].some(v => v && !validUrl(v))) return 'Use a valid HTTPS link.'
+  if (d.links.some(l => !l.label.trim() || !validUrl(l.url))) return 'Give each button a label and an HTTPS link.'
+  if (d.fields.some(f => !f.name.trim() || !f.value.trim())) return 'Fill in each field or remove it.'
+  const total = d.author.length + d.title.length + d.description.length + d.footer.length +
+    d.fields.reduce((sum, f) => sum + f.name.length + f.value.length, 0)
+  if (total > 6000) return 'Shorten the embed to 6,000 characters or fewer.'
+  if ((isGreeting(d.kind) || d.kind === 'ticket') && !d.description.trim()) return 'Add a message.'
+  if (d.kind === 'ticket' && !d.title.trim()) return 'Add a ticket title.'
+  if (!d.title.trim() && !d.description.trim() && !d.fields.length && !d.image && !d.thumbnail && !d.author.trim())
+    return 'Add content to your embed.'
+  return ''
+}
+
+function discordMessage(d) {
+  const embed = { color: parseInt(d.color.slice(1), 16) }
+  for (const key of ['title', 'description', 'url', 'timestamp'])
+    if (d[key].trim()) embed[key] = d[key].trim()
+  if (d.author.trim()) embed.author = { name: d.author.trim() }
+  if (d.footer.trim()) embed.footer = { text: d.footer.trim() }
+  if (d.fields.length) embed.fields = d.fields.map(({ name, value, inline }) => ({ name, value, inline }))
+  for (const key of ['image', 'thumbnail']) if (d[key]) embed[key] = { url: d[key] }
+  const result = { embeds: [embed], allowed_mentions: { parse: [] } }
+  if (d.content.trim()) result.content = d.content
+  if (d.links.length) result.components = [{
+    type: 1, components: d.links.map(({ label, url }) => ({ type: 2, style: 5, label, url })),
+  }]
+  return JSON.stringify(result, null, 2)
+}
+
+// Only import the subset this editor can round-trip. Never silently drop actions.
+function readMessage(raw) {
+  const fail = () => { throw Error('Use a single Discord embed with optional link buttons.') }
+  if (raw.length > 64000) fail()
+  const value = JSON.parse(raw)
+  const hasOnly = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
+    Object.keys(obj).every(k => keys.includes(k))
+  if (!hasOnly(value, ['content', 'embeds', 'components', 'allowed_mentions']) ||
+      !Array.isArray(value.embeds) || value.embeds.length !== 1) fail()
+  const embed = value.embeds[0]
+  if (!hasOnly(embed, ['title', 'description', 'author', 'footer', 'color', 'url', 'image', 'thumbnail', 'fields', 'timestamp'])) fail()
+  const result = freshDraft('blank')
+  for (const key of ['title', 'description', 'url', 'timestamp']) result[key] = embed[key] ?? ''
+  result.content = value.content ?? ''
+  for (const [key, prop] of [['author', 'name'], ['footer', 'text'], ['thumbnail', 'url'], ['image', 'url']]) {
+    if (embed[key] !== undefined) {
+      if (!hasOnly(embed[key], [prop]) || typeof embed[key][prop] !== 'string') fail()
+      result[key] = embed[key][prop]
+    }
+  }
+  if (embed.color != null) {
+    if (!Number.isInteger(embed.color) || embed.color < 0 || embed.color > 0xffffff) fail()
+    result.color = '#' + embed.color.toString(16).padStart(6, '0')
+  }
+  if (embed.fields !== undefined) {
+    if (!Array.isArray(embed.fields) || embed.fields.length > 25) fail()
+    result.fields = embed.fields.map(f => {
+      if (!hasOnly(f, ['name', 'value', 'inline'])) fail()
+      return { name: f.name, value: f.value, inline: f.inline ?? false }
+    })
+  }
+  if (value.components !== undefined) {
+    const row = value.components?.[0]
+    if (!Array.isArray(value.components) || value.components.length !== 1 ||
+        !hasOnly(row, ['type', 'components']) || row.type !== 1 || !Array.isArray(row.components) ||
+        row.components.length > 5) fail()
+    result.links = row.components.map(b => {
+      if (!hasOnly(b, ['label', 'url', 'style', 'type']) || b.type !== 2 || b.style !== 5) fail()
+      return { label: b.label, url: b.url }
+    })
+  }
+  const problem = validateDraft(result)
+  if (problem) throw Error(problem)
+  return result
+}
+
+function builderPage() {
+  const key = 'vamp:builder:' + (g ? me.user + ':' + server : 'guest')
+  let draft = freshDraft('announcement')
+  let edited = false
+  let storage = true
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key))
+    if (stored && Object.hasOwn(templates, stored.kind)) {
+      const safe = freshDraft(stored.kind)
+      for (const k of Object.keys(safe)) {
+        if (typeof safe[k] === 'string' && typeof stored[k] === 'string') safe[k] = stored[k]
+      }
+      if (Array.isArray(stored.links) && stored.links.length <= 5)
+        safe.links = stored.links.filter(l => typeof l?.label === 'string' && typeof l.url === 'string')
+      if (Array.isArray(stored.fields) && stored.fields.length <= 25)
+        safe.fields = stored.fields.filter(f => typeof f?.name === 'string' && typeof f.value === 'string' && typeof f.inline === 'boolean')
+      draft = safe
+      edited = true
+    }
+  } catch {
+    storage = false
+  }
+  const tabs = el('div', { class: 'studio-tabs', role: 'group', ariaLabel: 'Templates' })
+  const panel = el('section', { class: 'studio-edit' })
+  const preview = el('div', { class: 'studio-message' })
+  const status = el('span', { class: 'studio-status', role: 'status' })
+  const json = el('textarea', { class: 'studio-json', readOnly: true, ariaLabel: 'Discord JSON' })
+  const showPreview = ticketSwitch('Preview', true, () => showCode(false))
+  const showJson = ticketSwitch('JSON', false, () => showCode(true))
+  const side = el('section', { class: 'studio-preview' })
+  const copy = button('Copy JSON', async () => {
+    if (!standaloneMessage(draft.kind)) return
+    const error = validateDraft(draft)
+    if (error) return toast(error, true)
+    try {
+      await navigator.clipboard.writeText(discordMessage(draft))
+      toast('Discord JSON copied.')
+    } catch {
+      showCode(true)
+      json.focus()
+      json.select()
+      toast('Press Ctrl+C or ⌘C to copy the selected JSON.')
+    }
+  }, 'primary')
+  const importText = el('textarea', { rows: 8, maxLength: 64000, placeholder: 'Paste a Discord message payload…' })
+  const issue = el('p', { role: 'alert' })
+  const importer = el('dialog', { class: 'studio-dialog' },
+    h('Import JSON'),
+    label('Discord message JSON', importText), issue,
+    el('div', { class: 'actions' },
+      button('Cancel', () => importer.close()),
+      button('Import', () => {
+        let next
+        try {
+          next = readMessage(importText.value)
+        } catch (err) {
+          issue.textContent = err instanceof SyntaxError ? 'Check the JSON syntax.' : err.message
+          return
+        }
+        if (edited && !confirm('Replace the current draft?')) return
+        importer.close()
+        draft = next
+        build()
+        showCode(false)
+        changed()
+      }, 'primary'),
+    ),
+  )
+  const importButton = button('Import JSON', () => {
+    importText.value = issue.textContent = ''
+    importer.showModal()
+    importText.focus()
+  })
+  const share = button('Share link', async () => {
+    if (!standaloneMessage(draft.kind)) return
+    const error = validateDraft(draft)
+    if (error) return toast(error, true)
+    const url = location.origin + '/#builder/' + encodeURIComponent(discordMessage(draft))
+    if (url.length > 12000) return toast('This message is too large for a link. Copy JSON instead.', true)
+    if (!confirm('Anyone with this link can read the message and its URLs. Copy the link?')) return
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('Share link copied.')
+    } catch {
+      window.prompt('Copy this link:', url)
+    }
+  })
+  const apply = button('Review greeting', () => {
+    if (locked) return
+    const error = validateDraft(draft)
+    if (error) return toast(error, true)
+    if (!g || standaloneMessage(draft.kind)) return
+    const ticket = draft.kind === 'ticket'
+    const target = ticket ? 'tickets' : 'greetings'
+    if (ticket ? !g.ticketEditorReady : !g.greetings)
+      return toast('Update the bot on OriHost to enable this editor.', true)
+    handoff = { target, server, value: structuredClone(draft) }
+    go(target)
+  }, 'primary')
+  function showCode(on) {
+    json.hidden = !on
+    preview.hidden = on
+    showJson.setAttribute('aria-pressed', String(on))
+    showPreview.setAttribute('aria-pressed', String(!on))
+  }
+  function drawPreview() {
+    const greeting = isGreeting(draft.kind)
+    const ticket = draft.kind === 'ticket'
+    const render = greeting && g ? greetingRenderer(g.member) : (s) => s
+    const color = greeting && g ? g.settings.color : draft.color
+    const avatar = g?.profile?.avatar || '/vamp.png'
+    const embed = el('div', { class: 'studio-card' })
+    embed.style.borderLeftColor = color
+    const art = (url, cls) => {
+      if (!url) return null
+      if (!validUrl(url) || !/^https:\/\/cdn\.discordapp\.com\/attachments\//i.test(url))
+        return el('span', { class: 'studio-note' }, 'Only Discord attachments show here.')
+      return el('img', { src: url, class: cls, alt: 'Embed artwork', referrerPolicy: 'no-referrer',
+        onerror: (event) => event.target.replaceWith(el('span', { class: 'studio-note' }, 'Image unavailable.')) })
+    }
+    const savedImage = greeting && g?.greetings?.[draft.kind]?.format
+      ? el('img', { class: 'studio-art', src: '/api/' + path() + '/greetings/' + draft.kind + '/image?revision=' + g.revision, alt: 'Saved greeting image' })
+      : null
+    const fields = el('div', { class: 'studio-fields' })
+    for (const f of draft.fields) {
+      fields.append(el('div', { class: f.inline ? '' : 'full' },
+        el('strong', {}, f.name), el('div', {}, f.value)))
+    }
+    const footer = [draft.footer.trim() || ((greeting || ticket) ? g?.settings.footer || 'Vamp' : ''),
+      draft.timestamp ? new Date(draft.timestamp).toLocaleString() : ''].filter(Boolean).join(' • ')
+    embed.append(
+      el('div', { class: 'studio-copy' },
+        art(draft.thumbnail, 'studio-thumb'),
+        draft.author ? el('strong', {}, draft.author) : null,
+        draft.title || greeting ? el('strong', { class: draft.url ? 'linked' : '' }, render(draft.title || templates[draft.kind][0])) : null,
+        el('div', { class: 'studio-body' }, render(draft.description)),
+      ),
+      fields,
+      el('div', { class: 'studio-media' }, savedImage || art(draft.image, 'studio-art')),
+      el('span', { class: 'studio-footer' }, render(footer)),
+    )
+    preview.replaceChildren(
+      el('div', { class: 'preview-header' }, el('img', { src: avatar, alt: '' }),
+        el('strong', {}, g?.profile?.nick || 'Vamp'), el('span', {}, 'APP')),
+      el('div', { class: 'studio-thread' },
+        draft.content ? el('div', { class: 'studio-body' }, draft.content) : null,
+        embed,
+        el('div', { class: 'studio-links' }, ...draft.links.map(l => el('span', {}, (l.label || 'Link') + ' ↗'))),
+        ticket ? el('div', { class: 'studio-menu' }, 'Select a ticket type', el('span', {}, '⌄')) : null,
+      ),
+    )
+    const error = validateDraft(draft)
+    status.textContent = error || (storage
+      ? edited ? 'Draft saved in this tab' : 'Changes stay in this tab'
+      : 'Draft storage unavailable')
+    status.classList.toggle('invalid', !!error)
+    json.value = !standaloneMessage(draft.kind) ? '' : error || discordMessage(draft)
+  }
+  function changed() {
+    edited = true
+    try {
+      sessionStorage.setItem(key, JSON.stringify(draft))
+    } catch {
+      storage = false
+    }
+    drawPreview()
+  }
+  function switchTo(kind) {
+    if (edited && !confirm('Replace this draft with the ' + templates[kind][0] + ' template?')) return
+    draft = freshDraft(kind)
+    edited = false
+    try { sessionStorage.setItem(key, JSON.stringify(draft)) } catch { storage = false }
+    showCode(false)
+    build()
+  }
+  for (const [kind, [name]] of Object.entries(templates)) {
+    const b = ticketSwitch(name, false, () => switchTo(kind))
+    b.dataset.template = kind
+    tabs.append(b)
+  }
+  const reset = button('Reset', () => switchTo(draft.kind))
+  const mobilePreview = button('Preview', () => side.scrollIntoView({ block: 'start' }), 'studio-jump')
+  const top = el('div', { class: 'studio-top' }, el('h1', {}, 'Message Builder'),
+    el('div', { class: 'actions' }, mobilePreview, reset,
+      g ? null : el('a', { href: '/auth/login', class: 'btn' }, 'Sign in with Discord'),
+      importButton, share, copy, apply))
+  side.append(
+    el('div', { class: 'studio-bar' }, h('Live preview'),
+      el('div', { class: 'event-switch' }, showPreview, showJson)),
+    preview, json, status,
+    button('Back to editor', () => panel.scrollIntoView({ block: 'start' }), 'studio-jump'),
+  )
+  view.replaceChildren(top, tabs, el('div', { class: 'studio-layout' }, panel, side), importer)
+  function build() {
+    const kind = draft.kind
+    const greeting = isGreeting(kind)
+    const ticket = kind === 'ticket'
+    const standalone = standaloneMessage(kind)
+    const [titleLimit, bodyLimit, footerLimit] = limits(kind)
+    for (const b of tabs.children)
+      b.setAttribute('aria-pressed', String(b.dataset.template === kind))
+    apply.hidden = !g || standalone
+    apply.textContent = ticket ? 'Review ticket' : 'Review ' + kind
+    copy.hidden = share.hidden = !standalone
+    showJson.hidden = !standalone
+    showPreview.hidden = !standalone
+    const field = (key, name, max, lines = 0, item = draft) => {
+      const control = lines ? area(item[key], max) : input(item[key], max)
+      if (lines) control.rows = lines
+      if (key === 'url' || key === 'image' || key === 'thumbnail') {
+        control.placeholder = 'https://…'
+        control.type = 'url'
+      }
+      control.oninput = () => {
+        item[key] = control.value
+        changed()
+      }
+      return label(name, control)
+    }
+    const message = field('description', 'Description', bodyLimit, 4)
+    const body = message.lastChild
+    body.setAttribute('aria-label', 'Description')
+    const counter = el('span', { class: 'studio-count' })
+    const count = () => { counter.textContent = body.value.length + ' / ' + bodyLimit }
+    count()
+    body.addEventListener('input', count)
+    message.prepend(counter)
+    const tokens = el('div', { class: 'tokens' })
+    if (greeting) {
+      for (const token of ['{user}', '{server}', '{server.memberCount}'])
+        tokens.append(button(token, () => {
+          if (body.value.length + token.length - (body.selectionEnd - body.selectionStart) > bodyLimit)
+            return toast('Shorten the message first.', true)
+          body.setRangeText(token, body.selectionStart, body.selectionEnd, 'end')
+          body.focus()
+          body.dispatchEvent(new Event('input'))
+        }))
+    }
+    const picker = input(draft.color, 7, 'color')
+    picker.setAttribute('aria-label', 'Embed color')
+    const hex = el('span', { class: 'studio-hex' })
+    const palette = el('div', { class: 'studio-swatches' })
+    function setColor(color) {
+      draft.color = picker.value = color
+      hex.textContent = color.toUpperCase()
+      for (const b of palette.children) b.setAttribute('aria-pressed', String(b.title === color))
+      changed()
+    }
+    for (const color of ['#e35f72', '#f2af69', '#94d4b5', '#719bfa', '#a589ef', '#e6e6e6']) {
+      const swatch = button('', () => setColor(color))
+      swatch.title = color
+      swatch.setAttribute('aria-label', 'Use ' + color)
+      swatch.style.backgroundColor = color
+      swatch.setAttribute('aria-pressed', String(color === draft.color))
+      palette.append(swatch)
+    }
+    hex.textContent = draft.color.toUpperCase()
+    picker.oninput = () => setColor(picker.value)
+    const color = el('div', { class: 'studio-color' },
+      el('span', {}, 'Accent'), palette, picker, hex)
+    const extra = el('details', { class: 'studio-extra' },
+      el('summary', {}, 'Author, images & timestamp'),
+      field('author', 'Author', 256), field('url', 'Title link', 512),
+      field('thumbnail', 'Thumbnail URL', 512), field('image', 'Image URL', 512),
+      label('Include timestamp', el('input', { type: 'checkbox', checked: !!draft.timestamp,
+        onchange: (event) => {
+          draft.timestamp = event.target.checked ? new Date().toISOString() : ''
+          changed()
+        } })),
+    )
+    const listEditor = (links) => {
+      const items = links ? draft.links : draft.fields
+      const list = el('div', { class: 'studio-list' })
+      const plus = button(links ? '+ Add button' : '+ Add field', () => {
+        items.push(links ? { label: '', url: '' } : { name: '', value: '', inline: false })
+        repaint()
+        list.lastChild.querySelector('input').focus()
+        changed()
+      })
+      function repaint() {
+        plus.disabled = items.length >= (links ? 5 : 25)
+        list.replaceChildren(...items.map((item, index) => {
+          const inline = el('input', { type: 'checkbox', checked: item.inline,
+            onchange: () => { item.inline = inline.checked; changed() } })
+          const remove = button('Remove', () => {
+            items.splice(index, 1)
+            repaint()
+            plus.focus()
+            changed()
+          })
+          return el('div', { class: 'studio-list-row' },
+            links ? field('label', 'Button label', 50, 0, item) : field('name', 'Field name', 256, 0, item),
+            links ? field('url', 'Button URL', 512, 0, item) : field('value', 'Field value', 1024, 2, item),
+            el('div', { class: 'studio-bar' }, links ? null : label('Inline', inline), remove))
+        }))
+      }
+      repaint()
+      return el('div', { class: 'studio-group' },
+        el('div', { class: 'studio-bar' }, el('h3', {}, links ? 'Link buttons' : 'Fields'), plus), list)
+    }
+    panel.replaceChildren(...[
+      el('div', { class: 'studio-bar' }, h(templates[kind][0]), el('span', { class: 'studio-note' }, 'Embed')),
+      standalone ? field('content', 'Message above embed', 2000, 2) : null,
+      field('title', 'Title', titleLimit), message,
+      greeting ? tokens : null,
+      field('footer', 'Footer', footerLimit),
+      greeting ? el('span', { class: 'studio-note' }, 'Uses the server accent. Choose an image in the greeting editor.') : color,
+      ticket ? field('image', 'Image or GIF URL', 512) : null,
+      standalone ? extra : null,
+      standalone ? listEditor(false) : null,
+      ticket ? el('span', { class: 'studio-note' }, 'Choose your ticket types and channel in the next step.') : listEditor(true),
+      !g && !standalone ? p('Sign in to use this template on a server.') : null,
+    ].filter(Boolean))
+    drawPreview()
+  }
+  if (location.hash.startsWith('#builder/')) {
+    try {
+      const raw = location.hash.slice('#builder/'.length)
+      if (raw.length > 12000) throw Error()
+      const incoming = readMessage(decodeURIComponent(raw))
+      if (!edited || confirm('Replace this tab’s draft with the shared message?')) {
+        draft = incoming
+        edited = true
+        try { sessionStorage.setItem(key, JSON.stringify(draft)) } catch { storage = false }
+      }
+    } catch {
+      toast('This message link is invalid or incomplete.', true)
+    }
+    history.replaceState(null, '', location.pathname + location.search + '#builder')
+  }
+  showCode(false)
+  build()
+}
+
+function greetingRenderer(member) {
+  const values = {
+    user: member.display,
+    'user.mention': member.display,
+    'user.name': member.display,
+    'user.username': member.username,
+    'user.id': member.id,
+    server: g.name,
+    'server.name': g.name,
+    'server.id': server,
+    'server.memberCount': member.count,
+    'server.member_count': member.count,
+    'server.boostCount': member.boosts,
+    'guild.name': g.name,
+    'guild.member_count': member.count,
+  }
+  return (str) =>
+    str.replace(/\{([\w.]+)\}/g, (match, key) =>
+      Object.hasOwn(values, key) ? String(values[key]) : match,
+    )
+}
 function greetingPage() {
+  const draft = takeDraft('greetings')
+  if (draft) greetingKind = draft.kind
   const kind = greetingKind
   const welcome = kind === 'welcome'
   const title = welcome ? 'Welcome' : 'Goodbye'
   const serverPath = path()
   const settings = s()
   const saved = g.greetings?.[kind] || {}
-  const design = saved.design || { title: '', footer: '', links: [] }
+  const design = draft || saved.design || { title: '', footer: '', links: [] }
   const member = g.member
   const extra = settings.greetingRoutes.filter((route) => route.kind === kind)
   const dest = channel(0, settings[kind], 'Disabled')
@@ -310,12 +804,12 @@ function greetingPage() {
       { id: 'card', name: 'Member card' },
       { id: 'text', name: 'Text' },
     ],
-    settings[kind + 'Style'],
+    draft ? 'embed' : settings[kind + 'Style'],
     null,
   )
   const heading = input(design.title, 120)
   const footer = input(design.footer, 100)
-  const body = area(settings[kind + 'Text'])
+  const body = area(draft?.description ?? settings[kind + 'Text'])
   const ping = toggle('welcomePing')
   const dm = toggle('welcomeDM')
   const privateText = area(settings.welcomeDMText)
@@ -451,25 +945,7 @@ function greetingPage() {
       }),
     )
   }
-  const values = {
-    user: member.display,
-    'user.mention': member.display,
-    'user.name': member.display,
-    'user.username': member.username,
-    'user.id': member.id,
-    server: g.name,
-    'server.name': g.name,
-    'server.id': server,
-    'server.memberCount': member.count,
-    'server.member_count': member.count,
-    'server.boostCount': member.boosts,
-    'guild.name': g.name,
-    'guild.member_count': member.count,
-  }
-  const render = (str) =>
-    str.replace(/\{([\w.]+)\}/g, (match, key) =>
-      Object.hasOwn(values, key) ? String(values[key]) : match,
-    )
+  const render = greetingRenderer(member)
   const selected = el('div', { class: 'preview-destination' })
   const bodyPreview = el('div', { class: 'preview-text' })
   const titlePreview = el('strong')
@@ -666,6 +1142,10 @@ function greetingPage() {
     editor,
   )
   observer.observe(view, { childList: true })
+  if (draft) {
+    editor.dataset.unsaved = 'true'
+    toast('Review the channel and image, then save your ' + kind + ' message.')
+  }
   refresh()
 }
 
@@ -749,6 +1229,8 @@ function ticketSwitch(name, active, handler) {
   return b
 }
 function ticketPage() {
+  const draft = takeDraft('tickets')
+  if (draft) ticketView = 'panels'
   const switcher = el('div', {
     class: 'event-switch',
     role: 'group',
@@ -777,6 +1259,10 @@ function ticketPage() {
     switcher,
   )
   view.replaceChildren(head)
+  if (draft) {
+    ticketEditor(null, false, draft)
+    return
+  }
   if (ticketView === 'queue') return ticketQueue()
   if (!g.ticketEditorReady)
     view.append(
@@ -1037,9 +1523,9 @@ const presets = [
     ],
   },
 ]
-function ticketEditor(existing, duplicate = false) {
+function ticketEditor(existing, duplicate = false, draft = null) {
   if (locked || !g.ticketEditorReady) return
-  const source = existing?.data || {},
+  const source = draft || existing?.data || {},
     editing = existing && !duplicate
   const form = el('form', { class: 'ticket-editor' })
   const heading = el(
@@ -1531,6 +2017,10 @@ function ticketEditor(existing, duplicate = false) {
   redraw()
   view.querySelector('.box')?.remove()
   view.append(form)
+  if (draft) {
+    form.dataset.unsaved = 'true'
+    toast('Choose a channel and ticket types before posting.')
+  }
   window.scrollTo(0, 0)
 }
 function premiumPage() {
@@ -1700,7 +2190,7 @@ function go(tab) {
 }
 function draw() {
   if (!g) return
-  const tab = location.hash.slice(1)
+  const tab = location.hash.startsWith('#builder/') ? 'builder' : location.hash.slice(1)
   const key = Object.hasOwn(tabs, tab) ? tab : 'overview'
   $('nav').replaceChildren(
     ...Object.entries(tabs).map(([k, v]) => {
@@ -1709,6 +2199,17 @@ function draw() {
       return b
     }),
   )
+  const pages = select(Object.entries(tabs).map(([id, [name]]) => ({ id, name })), key, null)
+  pages.setAttribute('aria-label', 'Dashboard page')
+  pages.onchange = () => {
+    go(pages.value)
+    pages.value = key
+  }
+  pages.className = 'page-select'
+  const oldPages = $('aside .page-select')
+  if (oldPages) oldPages.replaceWith(pages)
+  else $('nav').before(pages)
+  root.dataset.page = key
   tabs[key][1]()
 }
 async function load() {
@@ -1722,8 +2223,20 @@ async function load() {
 async function init() {
   me = await request('me')
   if (!me.user) {
-    root.replaceChildren($('#landing').content.cloneNode(true))
-    $('.invite').href = me.invite
+    const guest = () => {
+      if (location.hash === '#builder' || location.hash.startsWith('#builder/')) {
+        root.dataset.page = 'builder'
+        view = el('article', { id: 'view' })
+        root.replaceChildren(view)
+        builderPage()
+      } else {
+        delete root.dataset.page
+        root.replaceChildren($('#landing').content.cloneNode(true))
+        $('.invite').href = me.invite
+      }
+    }
+    window.onhashchange = guest
+    guest()
     return
   }
   $('#user').append(
@@ -1778,6 +2291,7 @@ async function init() {
       list.value = server
       return
     }
+    handoff = null
     greetingKind = 'welcome'
     ticketView = 'panels'
     server = list.value
