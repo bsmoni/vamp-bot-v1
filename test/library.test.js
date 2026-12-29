@@ -49,8 +49,9 @@ test('Song search handles accents, both artist orders, ambiguity and filenames',
   )
   assert.equal(slash().find((c) => c.name === 'play').options[0].name, 'query')
 })
-test('Only recognized YouTube links can match a catalog ID. No remote audio is fetched.', async (t) => {
+test('YouTube catalog matching and unsafe URL rejection', (t) => {
   const dir = fixtures(t)
+
   for (const link of [
     url,
     'https://youtu.be/' + video + '?si=xyz',
@@ -60,6 +61,7 @@ test('Only recognized YouTube links can match a catalog ID. No remote audio is f
     assert.equal(youtubeId(link), video)
     assert.equal(search(link, dir).track.file, 'file1.mp3')
   }
+
   for (const link of [
     'https://youtube.com.other.invalid/watch?v=' + video,
     'https://youtube.com@not-a-site.invalid/watch?v=' + video,
@@ -70,51 +72,170 @@ test('Only recognized YouTube links can match a catalog ID. No remote audio is f
   ]) {
     assert.throws(() => search(link, dir))
   }
-  assert.equal(
-    await music(
-      {
-        g: { id: 'one' },
-        m: {},
-        key: 'play',
-        args: { query: 'https://youtu.be/0123456789a' },
-      },
-      dir,
-    ),
-    'This video has no matching audio in the server library. Watch on YouTube: https://www.youtube.com/watch?v=0123456789a',
-  )
 })
-test('Queue actions and matched playback are isolated by guild and voice room', async (t) => {
-  const dir = fixtures(t)
+
+function mockLavalink() {
+  const calls = []
+  const node = {
+    rest: {
+      async resolve(identifier) {
+        calls.push(identifier)
+        return {
+          loadType: 'track',
+          data: {
+            encoded: 'mock-track-' + calls.length,
+            info: {
+              title: 'Café Noir',
+              author: 'Luna',
+            },
+          },
+        }
+      },
+    },
+  }
+
+  const player = {
+    node,
+    on() {},
+    async playTrack() {},
+    async stopTrack() {},
+    async setPaused() {},
+    async setGlobalVolume() {},
+  }
+
+  const manager = {
+    getIdealNode: () => node,
+    async joinVoiceChannel() {
+      return player
+    },
+    async leaveVoiceChannel() {},
+  }
+
+  return { manager, player, calls }
+}
+
+test('Lavalink accepts YouTube links and rejects unsafe URLs', async (t) => {
+  const { manager, calls } = mockLavalink()
+
+  t.after(() => players.delete('url-test'))
+
+  const run = (query) =>
+    music({
+      g: {
+        id: 'url-test',
+        shardId: 0,
+        client: { shoukaku: manager },
+        members: { me: {} },
+      },
+      m: {
+        voice: {
+          channel: {
+            type: 2,
+            id: 'a',
+            permissionsFor: () => ({
+              has: () => true,
+            }),
+          },
+        },
+      },
+      key: 'play',
+      args: { query },
+    })
+
+  for (const link of [
+    'https://example.com/audio.mp3',
+    'https://youtube.com.other.invalid/watch?v=' + video,
+    'https://youtube.com@not-a-site.invalid/watch?v=' + video,
+    'file:///etc/passwd',
+    'http://youtube.com/watch?v=' + video,
+  ]) {
+    await assert.rejects(run(link))
+  }
+
+  assert.equal(calls.length, 0)
+  assert.match(await run(url), /Playing Café Noir/)
+  assert.equal(calls[0], url)
+})
+
+test('Lavalink queue actions are isolated by guild and voice room', async (t) => {
+  const { manager, player } = mockLavalink()
+
   const p = {
-    current: catalog(dir)[0],
+    gid: 'one',
+    current: {
+      encoded: 'current-track',
+      label: 'Current song',
+    },
     queue: [],
     room: 'a',
     volume: 60,
-    audio: { state: {} },
+    repeat: 'off',
+    paused: false,
+    manager,
+    player,
   }
+
   players.set('one', p)
   t.after(() => players.delete('one'))
+
   const run = (key, args = {}, guild = 'one', room = 'a') =>
-    music(
-      {
-        g: { id: guild },
-        m: { voice: { channel: { type: 2, id: room } } },
-        key,
-        args,
+    music({
+      g: {
+        id: guild,
+        client: { shoukaku: manager },
       },
-      dir,
-    )
+      m: {
+        voice: {
+          channel: { type: 2, id: room },
+        },
+      },
+      key,
+      args,
+    })
+
   assert.match(await run('play', { query: url }), /Queued Café Noir/)
+
   await run('play', { query: 'Eclipse Night Fog' })
-  assert.equal(p.queue[0].file, 'file1.mp3')
-  await run('queue-move', { position: 1, new_position: 2 })
-  assert.equal(p.queue[1].file, 'file1.mp3')
+
+  const first = p.queue[0]
+
+  await run('queue-move', {
+    position: 1,
+    new_position: 2,
+  })
+
+  assert.equal(p.queue[1], first)
+
   await run('queue-remove', { position: 1 })
   assert.equal(p.queue.length, 1)
-  await run('queue-repeat', { option: 'current track' })
+
+  await run('queue-repeat', {
+    option: 'current track',
+  })
+
   assert.equal(p.repeat, 'current')
+
   await run('volume', { volume: 27 })
-  await assert.rejects(run('volume', { volume: 100 }, 'two'))
-  await assert.rejects(run('volume', { volume: 100 }, 'one', 'b'))
+
+  await assert.rejects(
+    run('volume', { volume: 100 }, 'two')
+  )
+
+  await assert.rejects(
+    run('volume', { volume: 100 }, 'one', 'b')
+  )
+
   assert.equal(p.volume, 27)
+
+  await run('pause')
+  assert.equal(p.paused, true)
+
+  await run('resume')
+  assert.equal(p.paused, false)
+
+  await run('skip')
+  assert.equal(p.current, first)
+
+  await run('stop')
+  assert.equal(players.has('one'), false)
 })

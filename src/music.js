@@ -1,223 +1,107 @@
-import { search, catalog, root } from './library.js'
+import { catalog, root } from './library.js'
 import { clean } from './common.js'
-export { tracks } from './library.js'
-import { join } from 'node:path'
 import { ChannelType, PermissionFlagsBits as P } from 'discord.js'
-import {
-  createAudioPlayer,
-  createAudioResource,
-  joinVoiceChannel,
-  AudioPlayerStatus,
-  VoiceConnectionStatus,
-  entersState,
-  NoSubscriberBehavior,
-} from '@discordjs/voice'
 import { check } from './config.js'
-const api = 'https://api.audius.co/v1'
-async function onlineSearch(query) {
-  const q = String(query ?? '').trim()
-  if (!q || q.length > 300 || /^https?:/i.test(q)) return null
-  const url = new URL(api + '/tracks/search')
-  url.searchParams.set('query', q.replace(/\s+by\s+/i, ' '))
-  url.searchParams.set('limit', '50')
-  const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
-  if (!response.ok) throw new Error('Music search unavailable')
-  const { data } = await response.json()
-  const normalize = (v) => String(v ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z0-9]+/g) ?? []
-  const norm = v => normalize(v).join(' ')
-  const variant = /\b(remix|bootleg|cover|karaoke|instrumental|sped up|slowed|screwed|chopped|nightcore|mashup|edit|rework|live|acoustic)\b/
-  const requested = norm(q)
-  const parts = q.split(/\s+by\s+/i)
-  const explicit = variant.test(requested)
-  const t = (Array.isArray(data) ? data : []).find(t => {
-    if (!/^[a-zA-Z0-9]+$/.test(t.id ?? '') || ![true, 'true'].includes(t.is_streamable)) return false
-    const title = norm(t.title)
-    const artist = norm(t.user?.name)
-    if (!explicit && (variant.test(title) || t.remix_of?.tracks?.length)) return false
-    if (explicit) return normalize(q.replace(/\s+by\s+/i, ' ')).every(w => normalize(t.title + ' ' + t.user?.name).includes(w))
-    const baseTitle = title.replace(/\s+(feat|ft|featuring)\s+.*$/, '')
-    if (parts.length === 2) return artist === norm(parts[1]) && (title === norm(parts[0]) || baseTitle === norm(parts[0]))
-    return [title, baseTitle].some(name => name && artist && (requested === name + ' ' + artist || requested === artist + ' ' + name))
-  })
-  return t ? { label: t.title + ' — ' + t.user?.name, stream: api + '/tracks/' + encodeURIComponent(t.id) + '/stream' } : null
-}
-
+export { tracks } from './library.js'
 export const players = new Map()
-export function stop(gid) {
-  const p = players.get(gid)
-  if (!p) return
-  players.delete(gid)
-  clearTimeout(p.timer)
-  p.audio.stop(true)
-  if (p.vc.state.status !== VoiceConnectionStatus.Destroyed) p.vc.destroy()
+const locks = new Map()
+async function serial(gid, fn) {
+  const previous = locks.get(gid) ?? Promise.resolve()
+  const task = previous.catch(() => {}).then(fn)
+  locks.set(gid, task)
+  try { return await task } finally { if (locks.get(gid) === task) locks.delete(gid) }
 }
-function next(p) {
+function identifier(query) {
+  const q = String(query ?? '').trim()
+  check(q && q.length <= 300, 'Enter a song title or YouTube link (300 characters maximum).')
+  if (/^[a-z][a-z\d+.-]*:/i.test(q)) {
+    let u
+    try { u = new URL(q) } catch { check(false, 'Invalid music URL.') }
+    check(u.protocol === 'https:' && !u.username && !u.password && !u.port && ['youtube.com','www.youtube.com','music.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname), 'Use an HTTPS YouTube link.')
+    return u.href
+  }
+  const platform = process.env.LAVALINK_SEARCH_PLATFORM === 'ytsearch' ? 'ytsearch' : 'ytmsearch'
+  return `${platform}:${q}`
+}
+async function resolve(node, query) {
+  const id = identifier(query)
+  const result = await node.rest.resolve(id)
+  check(result && result.loadType !== 'error', 'Music search unavailable.')
+  const candidates = result.loadType === 'track' ? [result.data] : result.loadType === 'search' ? result.data : result.loadType === 'playlist' ? result.data.tracks : []
+  const variant = /\b(remix|cover|karaoke|instrumental|sped up|slowed|nightcore|mashup|live|acoustic)\b/i
+  const track = candidates.find(t => t.encoded && (!id.includes('search:') || variant.test(query) || !variant.test(t.info.title)))
+  check(track, 'No matching track found. Try song title by artist.')
+  return { encoded: track.encoded, label: `${track.info.title} — ${track.info.author}` }
+}
+async function close(p) {
+  if (players.get(p.gid) !== p) return
+  players.delete(p.gid)
+  clearTimeout(p.timer)
+  try { await p.manager.leaveVoiceChannel(p.gid) } catch (e) { console.error('Music disconnect:', e.message) }
+}
+export function stop(gid) { return serial(gid, async () => { const p = players.get(gid); if (p) await close(p) }) }
+async function next(p, repeat = true) {
   if (players.get(p.gid) !== p) return
   clearTimeout(p.timer)
-  if (p.current && p.repeat === 'queue' && p.queue.length < 30)
-    p.queue.push(p.current)
-  if (!p.current || p.repeat !== 'current') p.current = p.queue.shift()
-  if (!p.current) {
-    p.timer = setTimeout(() => stop(p.gid), 45000)
-    return
-  }
-  try {
-    const audio = createAudioResource(p.current.stream ?? join(p.current.directory ?? root, p.current.file), {
-      inlineVolume: true,
-    })
-    audio.volume.setVolume(p.volume / 100)
-    p.audio.play(audio)
-  } catch {
-    stop(p.gid)
-  }
+  if (repeat && p.current && p.repeat === 'queue' && p.queue.length < 30) p.queue.push(p.current)
+  if (!repeat || !p.current || p.repeat !== 'current') p.current = p.queue.shift()
+  p.paused = false
+  if (!p.current) { p.timer = setTimeout(() => { if (players.get(p.gid) === p && !p.current) void stop(p.gid) }, 45000); return }
+  try { await p.player.playTrack({ track: { encoded: p.current.encoded }, options: { paused: false, volume: p.volume } }) }
+  catch (e) { await close(p); throw e }
 }
-export async function music({ g, m, key, args }, dir = root) {
-  if (key === 'tracks')
-    return (
-      catalog(dir)
-        .map((t) => clean(t.label) + ' • ' + t.file)
-        .join('\n')
-        .slice(0, 1800) || 'No local tracks. Use /play with an artist and song to search Audius.'
-    )
-  let p = players.get(g.id)
-  let track
-  if (key === 'play') {
-    const result = search(args.query ?? args.track, dir)
-    if (!result.track && result.id)
-      return (
-        'This video has no matching audio in the server library. Watch on YouTube: https://www.youtube.com/watch?v=' +
-        result.id
-      )
-    if (!result.track && result.choices.length)
-      return (
-        'Multiple matches. Try /play with the exact filename:\n' +
-        result.choices
-          .slice(0, 8)
-          .map((t) => clean(t.label) + ' • ' + t.file)
-          .join('\n')
-          .slice(0, 1740)
-      )
-    track = result.track ? { ...result.track, directory: dir } : null
-    if (!track) {
-      try {
-        track = await onlineSearch(args.query ?? args.track)
-      } catch {
-        check(false, 'Online music search is temporarily unavailable. Try again later.')
+export async function music({ g, m, key, args = {} }, dir = root) {
+  if (key === 'tracks') return catalog(dir).map(t => clean(t.label) + ' • ' + t.file).join('\n').slice(0,1800) || 'No local tracks. Use /play to search YouTube.'
+  return serial(g.id, async () => {
+    let p = players.get(g.id)
+    const room = m.voice?.channel
+    check(room?.type === ChannelType.GuildVoice, 'Join a voice channel first.')
+    check(!p || p.room === room.id, 'Join the voice channel where Vamp is playing.')
+    if (key === 'play') {
+      const manager = g.client?.shoukaku ?? m.client?.shoukaku
+      check(manager, 'Lavalink is not initialized.')
+      const node = p?.player.node ?? manager.getIdealNode()
+      check(node, 'Lavalink is not connected. Try again later.')
+      const track = await resolve(node, args.query ?? args.track)
+      if (!p) {
+        check(room.permissionsFor(g.members.me)?.has([P.Connect,P.Speak]), 'Give Vamp Connect and Speak in this channel.')
+        const player = await manager.joinVoiceChannel({ guildId:g.id, channelId:room.id, shardId:g.shardId, deaf:true })
+        p = { gid:g.id, room:room.id, manager, player, queue:[], volume:60, repeat:'off', paused:false }
+        players.set(g.id,p)
+        const advance = event => { if (['replaced','stopped','cleanup'].includes(event?.reason)) return; void serial(g.id, async () => { if (players.get(g.id) === p) await next(p, event?.reason === 'finished') }).catch(e => console.error('Music advance:',e.message)) }
+        player.on('end', advance)
+        player.on('closed', () => { void serial(g.id, () => close(p)) })
+        player.on('exception', e => console.error('Music track exception:', e))
       }
+      check(p.queue.length < 30, 'Queue full.')
+      p.queue.push(track)
+      if (!p.current) await next(p)
+      return (p.current === track ? 'Playing ' : 'Queued ') + clean(track.label)
     }
-    check(track, 'No matching original track found on Audius or in the local library. Try song title by artist, or explicitly request a remix.')
-    p = players.get(g.id)
-  }
-  const room = m.voice?.channel
-  check(room?.type === ChannelType.GuildVoice, 'Join a voice channel first.')
-  check(
-    !p || p.room === room.id,
-    'Join the voice channel where Vamp is playing.',
-  )
-  if (key === 'play') {
-    if (!p) {
-      check(
-        room.permissionsFor(g.members.me)?.has([P.Connect, P.Speak]),
-        'Give Vamp Connect and Speak in this channel.',
-      )
-      const vc = joinVoiceChannel({
-        guildId: g.id,
-        channelId: room.id,
-        adapterCreator: g.voiceAdapterCreator,
-        selfDeaf: true,
-      })
-      const audio = createAudioPlayer({
-        behaviors: { noSubscriber: NoSubscriberBehavior.Stop },
-      })
-      p = {
-        gid: g.id,
-        room: room.id,
-        vc,
-        audio,
-        queue: [],
-        volume: 60,
-        repeat: 'off',
-        connecting: true,
-      }
-      players.set(g.id, p)
-      vc.on('error', () => stop(g.id))
-      vc.on(VoiceConnectionStatus.Disconnected, () => stop(g.id))
-      audio.on('error', () => stop(g.id))
-      audio.on(AudioPlayerStatus.Idle, () => next(p))
-      try {
-        await entersState(vc, VoiceConnectionStatus.Ready, 12000)
-        vc.subscribe(audio)
-        p.connecting = false
-      } catch {
-        stop(g.id)
-        check(
-          false,
-          'Could not connect. Check voice permissions and outbound UDP.',
-        )
-      }
+    check(p, 'Nothing is playing.')
+    if (key === 'queue') return ['Playing: ' + (p.current ? clean(p.current.label) : 'Nothing'), ...p.queue.map((t,i) => `${i+1}. ${clean(t.label)}`)].join('\n').slice(0,1850)
+    if (key === 'nowplaying') return p.current ? clean(p.current.label) : 'Nothing is playing.'
+    if (key === 'volume') {
+      if (args.volume != null) { check(Number.isInteger(args.volume) && args.volume >= 0 && args.volume <= 100, 'Use 0–100.'); await p.player.setGlobalVolume(args.volume); p.volume = args.volume }
+      return `Volume: ${p.volume}%`
     }
-    check(!p.connecting, 'Connecting. Please try again in a moment.')
-    check(p.queue.length < 30, 'Queue full.')
-    p.queue.push(track)
-    if (!p.current) next(p)
-    return (p.current === track ? 'Playing ' : 'Queued ') + clean(track.label)
-  }
-  check(p && !p.connecting, 'Nothing is playing.')
-  if (key === 'queue')
-    return [
-      'Playing: ' + (p.current ? clean(p.current.label) : 'Nothing'),
-      ...p.queue.map((t, i) => i + 1 + '. ' + clean(t.label)),
-    ]
-      .join('\n')
-      .slice(0, 1850)
-  if (key === 'nowplaying')
-    return p.current ? clean(p.current.label) : 'Nothing is playing.'
-  if (key === 'volume') {
-    if (args.volume != null) {
-      check(
-        Number.isInteger(args.volume) && args.volume >= 0 && args.volume <= 100,
-        'Use 0–100.',
-      )
-      p.volume = args.volume
-      p.audio.state.resource?.volume?.setVolume(p.volume / 100)
+    if (key === 'queue-repeat') {
+      const mode = String(args.option ?? '').toLowerCase().trim()
+      check(['off','queue','current','current track','track'].includes(mode), 'Choose off, queue or current track.')
+      p.repeat = mode.startsWith('current') || mode === 'track' ? 'current' : mode
+      return 'Repeat: ' + p.repeat
     }
-    return 'Volume: ' + p.volume + '%'
-  }
-  if (key === 'queue-repeat') {
-    const mode = args.option.toLowerCase().trim()
-    check(
-      ['off', 'queue', 'current', 'current track', 'track'].includes(mode),
-      'Choose off, queue or current track.',
-    )
-    p.repeat = mode.startsWith('current') || mode === 'track' ? 'current' : mode
-    return 'Repeat: ' + p.repeat
-  }
-  if (key === 'queue-move' || key === 'queue-remove') {
-    const from = args.position - 1,
-      to = args.new_position - 1
-    check(
-      Number.isInteger(from) && from >= 0 && from < p.queue.length,
-      'No queued track at that position.',
-    )
-    if (key === 'queue-move')
-      check(
-        Number.isInteger(to) && to >= 0 && to < p.queue.length,
-        'Choose another position in the queue.',
-      )
-    const [item] = p.queue.splice(from, 1)
-    if (key === 'queue-move') p.queue.splice(to, 0, item)
-    return (key === 'queue-move' ? 'Moved ' : 'Removed ') + clean(item.label)
-  }
-  if (key === 'stop') {
-    stop(g.id)
-    return 'Stopped and cleared the queue.'
-  }
-  check(p.current, 'Nothing is playing.')
-  if (key === 'pause') check(p.audio.pause(), 'Already paused.')
-  if (key === 'resume') check(p.audio.unpause(), 'Not paused.')
-  if (key === 'skip') {
-    p.current = null
-    p.audio.stop(true)
-  }
-  return { skip: 'Skipped.', pause: 'Paused.', resume: 'Resumed.' }[key]
+    if (key === 'queue-move' || key === 'queue-remove') {
+      const from = args.position - 1, to = args.new_position - 1
+      check(Number.isInteger(from) && from >= 0 && from < p.queue.length, 'No queued track at that position.')
+      if (key === 'queue-move') check(Number.isInteger(to) && to >= 0 && to < p.queue.length, 'Choose another position in the queue.')
+      const [item] = p.queue.splice(from,1)
+      if (key === 'queue-move') p.queue.splice(to,0,item)
+      return (key === 'queue-move' ? 'Moved ' : 'Removed ') + clean(item.label)
+    }
+    if (key === 'stop') { await close(p); return 'Stopped and cleared the queue.' }
+    check(p.current, 'Nothing is playing.')
+    if (key === 'pause' || key === 'resume') { const paused = key === 'pause'; check(p.paused !== paused, paused ? 'Already paused.' : 'Not paused.'); await p.player.setPaused(paused); p.paused = paused; return paused ? 'Paused.' : 'Resumed.' }
+    if (key === 'skip') { if (!p.queue.length) await p.player.stopTrack(); await next(p,false); return 'Skipped.' }
+  })
 }
