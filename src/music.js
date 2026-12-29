@@ -13,6 +13,25 @@ import {
   NoSubscriberBehavior,
 } from '@discordjs/voice'
 import { check } from './config.js'
+const api = 'https://api.audius.co/v1'
+async function onlineSearch(query) {
+  const q = String(query ?? '').trim()
+  if (!q || q.length > 300 || /^https?:/i.test(q)) return null
+  const url = new URL(api + '/tracks/search')
+  url.searchParams.set('query', q.replace(/\s+by\s+/i, ' '))
+  url.searchParams.set('limit', '10')
+  const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+  if (!response.ok) throw new Error('Music search unavailable')
+  const { data } = await response.json()
+  const normalize = (v) => String(v ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z0-9]+/g) ?? []
+  const words = normalize(q.replace(/\s+by\s+/i, ' '))
+  const t = (Array.isArray(data) ? data : []).find(t => {
+    const tokens = normalize(t.title + ' ' + t.user?.name)
+    return /^[a-zA-Z0-9]+$/.test(t.id ?? '') && (t.is_streamable === true || t.is_streamable === 'true') && words.every(w => tokens.includes(w))
+  })
+  return t ? { label: t.title + ' — ' + t.user?.name, stream: api + '/tracks/' + encodeURIComponent(t.id) + '/stream' } : null
+}
+
 export const players = new Map()
 export function stop(gid) {
   const p = players.get(gid)
@@ -33,7 +52,7 @@ function next(p) {
     return
   }
   try {
-    const audio = createAudioResource(join(root, p.current.file), {
+    const audio = createAudioResource(p.current.stream ?? join(p.current.directory ?? root, p.current.file), {
       inlineVolume: true,
     })
     audio.volume.setVolume(p.volume / 100)
@@ -48,7 +67,7 @@ export async function music({ g, m, key, args }, dir = root) {
       catalog(dir)
         .map((t) => clean(t.label) + ' • ' + t.file)
         .join('\n')
-        .slice(0, 1800) || 'No tracks yet. Ask the bot operator to add files.'
+        .slice(0, 1800) || 'No local tracks. Use /play with an artist and song to search Audius.'
     )
   let p = players.get(g.id)
   let track
@@ -68,11 +87,16 @@ export async function music({ g, m, key, args }, dir = root) {
           .join('\n')
           .slice(0, 1740)
       )
-    check(
-      result.track,
-      'No match in the library. Try /tracks or include the artist.',
-    )
-    track = result.track
+    track = result.track ? { ...result.track, directory: dir } : null
+    if (!track) {
+      try {
+        track = await onlineSearch(args.query ?? args.track)
+      } catch {
+        check(false, 'Online music search is temporarily unavailable. Try again later.')
+      }
+    }
+    check(track, 'No matching streamable track found on Audius or in the local library.')
+    p = players.get(g.id)
   }
   const room = m.voice?.channel
   check(room?.type === ChannelType.GuildVoice, 'Join a voice channel first.')
