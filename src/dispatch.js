@@ -15,6 +15,8 @@ import { render, card, clean } from './common.js'
 import { music } from './music.js'
 import { room } from './voice.js'
 import { panel, openTicket, manageTicket } from './tickets.js'
+import { restrictions } from './mod-roles.js'
+import { modPaths } from './mod-specs.js'
 import { moderate } from './moderation.js'
 import { startDraw, publish } from './draws.js'
 import { storeLink, personal } from './subscription.js'
@@ -28,6 +30,8 @@ export async function run(ctx) {
     uid = m.id,
     gid = g.id
   if (cmd) authorize(m, ch, cmd)
+  if (cmd && cmd.category !== 'Moderation' && db?.query)
+    await restrictions(ctx, resolve, commands)
   if (premiumKeys.includes(key))
     check(
       st.premium ||
@@ -38,6 +42,19 @@ export async function run(ctx) {
     return render(globalReplies.get(key), g, m, a.args)
   if (key === 'help') {
     if (a.command) {
+      const category = a.command.toLowerCase().replace(/^[^a-z0-9]+/i, '')
+      if (['moderation', 'mod', 'mod 2', 'mod 3'].includes(category)) {
+        const names = [...modPaths.values()]
+        const start = category === 'mod 3' ? 120 : category === 'mod 2' ? 60 : 0
+        return (
+          'Moderation • ' +
+          (start / 60 + 1) +
+          '/3 • ' +
+          s.prefix +
+          'help mod 2 or mod 3 for more\n' +
+          names.slice(start, start + 60).join(' · ')
+        )
+      }
       const [word, ...rest] = a.command
         .replace(/^[^a-z0-9]+/i, '')
         .toLowerCase()
@@ -54,7 +71,7 @@ export async function run(ctx) {
     }
     const sections = {}
     for (const c of commands.values()) {
-      if (c.key.startsWith('vm-')) continue
+      if (c.category === 'Moderation' || c.key.startsWith('vm-')) continue
       ;(sections[c.category] ??= []).push(
         c.key + (premiumKeys.includes(c.key) ? '★' : ''),
       )
@@ -68,6 +85,13 @@ export async function run(ctx) {
       ...Object.entries(sections).map(
         ([k, v]) => '**' + k + '**\n' + v.join(' · '),
       ),
+      '**Moderation**\n' +
+        s.prefix +
+        'help mod • ' +
+        s.prefix +
+        'help mod 2 • ' +
+        s.prefix +
+        'help mod 3',
       '**VoiceMaster**\n' +
         s.prefix +
         'vm setup · menu · config · name · limit · lock · unlock · ghost★ · unghost★ · permit · reject · role · claim · transfer · music · status · bitrate · info · reset',

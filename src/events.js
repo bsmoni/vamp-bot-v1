@@ -1,3 +1,7 @@
+import { moderationTick, banRemoved } from './moderation.js'
+import { enforceMember, newChannel } from './mod-restrictions.js'
+import { cacheSnipe, forgetSnipes } from './mod-messages.js'
+import { threadUpdated } from './mod-channels.js'
 import { expandAlias } from './aliases.js'
 import {
   Events,
@@ -129,8 +133,43 @@ async function message(db, conf, msg) {
       ['claim', 'close', 'ticket'].includes(cmd.key)
         ? await live(g, m.id)
         : m
-    const result = await run({ db, g, ch, m: actor, st, conf, ...cmd })
-    await deliver(result, (data) => ch.send(data))
+    const result = await run({
+      db,
+      g,
+      ch,
+      m: actor,
+      st,
+      conf,
+      ...cmd,
+      sourceMessage: msg.id,
+    })
+    if (commands.get(cmd.key)?.category === 'Moderation') {
+      await deliver(result, async (data) => {
+        if (cmd.key.startsWith('snipe-'))
+          return actor
+            .send(data)
+            .catch(() =>
+              check(
+                false,
+                'Enable direct messages or use the slash command for a private response.',
+              ),
+            )
+        const sensitive =
+          /^(case-|archive|history|modstats|moderationhistory|warnings|notes-|invoke-view|remind|modsettings|hardban-list|timeout-list|jail-list|mute-.*list|channel-nuke-view|dump|permissions|newmembers)/.test(
+            cmd.key,
+          )
+        if (!sensitive) return ch.send(data)
+        await actor
+          .send(data)
+          .catch(() =>
+            check(
+              false,
+              'Enable direct messages or use the slash command for a private response.',
+            ),
+          )
+        await ch.send({ content: 'Sent privately.', allowedMentions: safe })
+      })
+    } else await deliver(result, (data) => ch.send(data))
   } catch (e) {
     if (!(e instanceof UserError)) warn(e)
     await ch.send({ content: errorText(e), allowedMentions: safe })
@@ -176,17 +215,40 @@ export function wire(client, db, conf) {
         .catch(warn),
     )
   handle(Events.MessageCreate, (msg) => message(db, conf, msg))
-  handle(Events.GuildMemberAdd, (m) => memberEvent(db, m, true))
+  handle(Events.GuildMemberAdd, async (m) => {
+    await enforceMember(db, m, true).catch(warn)
+    await memberEvent(db, m, true)
+  })
+  handle(Events.GuildBanRemove, (ban) => banRemoved(db, ban))
+  handle(Events.ThreadUpdate, (old, c) => threadUpdated(db, old, c))
+  handle(Events.ChannelCreate, (c) => newChannel(db, c))
+  handle(Events.MessageReactionRemove, (reaction, u) =>
+    cacheSnipe(
+      db,
+      'reaction',
+      reaction.message,
+      u.id + ' • ' + reaction.emoji.name,
+    ),
+  )
   handle(Events.GuildMemberRemove, async (m) => {
     await removeLink(db, m)
     await memberEvent(db, m, false)
   })
-  handle(Events.GuildMemberUpdate, async (_, m) => {
+  handle(Events.GuildMemberUpdate, async (old, m) => {
+    if (old.nickname !== m.nickname) await enforceMember(db, m, false)
     if (!m.permissions.has(P.ManageGuild)) await removeLink(db, m)
   })
   handle(Events.VoiceStateUpdate, (old, now) => onVoice(db, old, now))
   handle(Events.ChannelDelete, async (c) => {
-    for (const table of ['tickets', 'rooms', 'locks', 'panels', 'draws'])
+    for (const table of [
+      'tickets',
+      'rooms',
+      'locks',
+      'panels',
+      'draws',
+      'mod_schedules',
+      'mod_overwrites',
+    ])
       await db.query(
         'DELETE FROM ' + table + ' WHERE guild=$1 AND channel=$2',
         [c.guildId, c.id],
@@ -195,6 +257,7 @@ export function wire(client, db, conf) {
   handle(Events.GuildDelete, async (g) => {
     if (g.available !== false)
       await db.query('DELETE FROM premium_links WHERE guild=$1', [g.id])
+    forgetSnipes(g.id)
     stop(g.id)
   })
   handle(Events.MessageDelete, async (msg) => {
@@ -218,6 +281,11 @@ export function wire(client, db, conf) {
         !textChannel(msg.channel)
       )
         return
+      await cacheSnipe(
+        db,
+        ev === Events.MessageDelete ? 'message' : 'edit',
+        msg,
+      ).catch(warn)
       const { s } = await state(db, msg.guild.id)
       if (s.log && msg.channelId !== s.log)
         await log(
@@ -308,6 +376,7 @@ export function wire(client, db, conf) {
     ticking = true
     try {
       cleanCounts()
+      await moderationTick(client, db).catch(warn)
       const { rows } = await db.query(
         'SELECT guild,message FROM draws WHERE NOT published AND ends<=now() ORDER BY ends LIMIT 50',
       )
@@ -327,6 +396,9 @@ export function wire(client, db, conf) {
     }
   }
   async function hourly() {
+    await db.query(
+      "DELETE FROM mod_pins WHERE created<now()-interval '30 days'",
+    )
     await db.query('DELETE FROM sessions WHERE expires<now()')
     await db.query("DELETE FROM audit WHERE created<now()-interval '30 days'")
     await db.query(

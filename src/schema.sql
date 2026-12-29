@@ -85,3 +85,56 @@ CREATE TABLE IF NOT EXISTS shortcuts (
   name text NOT NULL, template text NOT NULL, PRIMARY KEY(guild,name)
 );
 ALTER TABLE draws ADD COLUMN IF NOT EXISTS canceled boolean NOT NULL DEFAULT false;
+
+-- All moderation records belong to a single guild. Existing warnings and locks remain intact.
+CREATE TABLE IF NOT EXISTS mod_cases (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ id bigint GENERATED ALWAYS AS IDENTITY, uid text NOT NULL, actor text NOT NULL,
+ action text NOT NULL, reason text NOT NULL, created timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(guild,id)
+);
+CREATE INDEX IF NOT EXISTS mod_cases_user ON mod_cases(guild,uid,id DESC);
+CREATE TABLE IF NOT EXISTS mod_notes (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, uid text NOT NULL, actor text NOT NULL,
+ body text NOT NULL, created timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mod_notes_user ON mod_notes(guild,uid,id DESC);
+CREATE TABLE IF NOT EXISTS mod_proof (
+ guild text NOT NULL, case_id bigint NOT NULL, id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ actor text NOT NULL, link text NOT NULL, channel text NOT NULL,
+ FOREIGN KEY(guild,case_id) REFERENCES mod_cases(guild,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS mod_config (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ name text NOT NULL, value text NOT NULL, PRIMARY KEY(guild,name)
+);
+CREATE TABLE IF NOT EXISTS mod_effects (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ kind text NOT NULL, uid text NOT NULL, actor text NOT NULL, value text NOT NULL DEFAULT '',
+ expires timestamptz, PRIMARY KEY(guild,kind,uid)
+);
+CREATE INDEX IF NOT EXISTS mod_due ON mod_effects(expires) WHERE expires IS NOT NULL;
+CREATE TABLE IF NOT EXISTS mod_overwrites (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE, channel text NOT NULL,
+ subject text NOT NULL, kind text NOT NULL, previous jsonb NOT NULL,
+ PRIMARY KEY(guild,channel,subject,kind)
+);
+CREATE TABLE IF NOT EXISTS mod_reminders (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, uid text NOT NULL, body text NOT NULL,
+ due timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mod_reminder_due ON mod_reminders(due);
+CREATE TABLE IF NOT EXISTS mod_schedules (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE, channel text NOT NULL,
+ actor text NOT NULL, interval_hours integer NOT NULL CHECK(interval_hours BETWEEN 24 AND 720),
+ due timestamptz NOT NULL, archive boolean NOT NULL DEFAULT false, body text NOT NULL DEFAULT '',
+ PRIMARY KEY(guild,channel)
+);
+CREATE INDEX IF NOT EXISTS mod_schedules_due ON mod_schedules(due);
+CREATE TABLE IF NOT EXISTS mod_pins (
+ guild text NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ channel text NOT NULL, message text NOT NULL, author text NOT NULL, body text NOT NULL,
+ created timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(guild,channel,message)
+);

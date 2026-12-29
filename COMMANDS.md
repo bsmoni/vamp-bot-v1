@@ -2,32 +2,69 @@
 
 Use @Vamp followed by a command, or use / with Discord options, or replace it with the server prefix (default comma) and give arguments in order. Angle brackets are required, square brackets are optional. Use mentions or IDs for member/role/channel options. Use spaces inside a final text argument. For example: `,vm name Midnight Lounge`, `,vm permit @member`, `,vm limit 5`, `,jtc setup`.
 
-**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Prefix responses are public.
+**Premium:** /profile, /style, /voicemaster ghost and unghost. **Server management:** always use a staff role for moderation, panel setup and configuration. Use slash commands for private moderation. See [Moderation setup and safeguards](MODERATION.md).
 
 ## Quick aliases for comma commands
 
-`,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,mute` → `,timeout` · `,unmute` → `,untimeout` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
+`,vm` → `,voicemaster` · `,alias` → `,config-alias` · `,guildinfo` → `,serverinfo` · `,memberinfo` → `,userinfo` · `,bot` → `,botinfo` · `,mc` → `,membercount` · `,coinflip` → `,flip` · `,q` → `,queue` · `,jtc` → `,join-to-create` · `,joincreate` → `,join-to-create` · `,clear` → `,purge` · `,av` → `,avatar` · `,ui` → `,userinfo` · `,si` → `,serverinfo` · `,lb` → `,leaderboard` · `,bal` → `,balance` · `,gstart` → `,giveaway` · `,gend` → `,endgiveaway` · `,greroll` → `,reroll` · `,np` → `,nowplaying` · `,lock` → `,lockdown` · `,open` → `,ticket`
 
 ## Commands
 
 - `/8ball <question>` — Ask a question
 - `/about [args]` — Learn about Vamp
-- `/alias-add <shortcut> <command>` — Add a shortcut to a built-in command
-- `/alias-menu` — List server shortcuts
-- `/alias-remove <shortcut>` — Remove a server shortcut
 - `/autorole add <role>` — Assign a safe role to new members
 - `/autorole remove` — Stop automatic role assignment
 - `/avatar [user]` — Show an avatar
 - `/balance [user]` — Show server coins
-- `/ban <user> [reason]` — Ban a member
+- `/ban <user> [reason] [duration] [type] [delete_messages] [silent]` — Ban a member or ID, optionally with an expiry
 - `/banner [user]` — Show a member’s profile banner
 - `/botinfo` — Show Vamp version, uptime and server count
 - `/buy <item>` — Buy an item
+- `/case notes menu <user>` — View private notes for a member
+- `/case notes add <user> <text>` — Add a private note
+- `/case notes remove <user> <note>` — Remove one note by number
+- `/case proof menu <case_id>` — View evidence for a case
+- `/case proof add <case_id> <link>` — Attach a Discord message link to a case
+- `/case proof remove <case_id> <proof>` — Remove evidence from a case
+- `/case view <case_id>` — Review a case
+- `/case reason <case_id> <reason>` — Update the reason on a case
+- `/case remove <case_id> <confirm>` — Remove a case record without reversing the action
+- `/case removeall <user> <confirm>` — Remove a member’s case records
+- `/case recentbans` — Review recent bans
+- `/channel thread add <thread> <user>` — Add a member to a thread
+- `/channel thread remove <thread> <user>` — Remove a member from a thread
+- `/channel thread rename <thread> <name>` — Change a thread name
+- `/channel thread lock <thread>` — Lock and archive a thread
+- `/channel thread unlock <thread>` — Unlock and reopen a thread
+- `/channel thread watch <thread>` — Watch or stop watching a thread for auto-archive
+- `/channel thread watchlist` — List watched threads
+- `/channel nuke now <confirm> <channel>` — Permanently replace another text channel (owner only)
+- `/channel nuke add <hours> <confirm> <channel> [text]` — Schedule recurring channel replacements (owner only)
+- `/channel nuke archive [channel]` — Toggle saving pinned text before replacement
+- `/channel nuke remove [channel]` — Cancel a scheduled replacement
+- `/channel nuke view [channel]` — View the replacement schedule and message
+- `/channel nuke list` — List scheduled replacements
+- `/channel info [channel]` — Inspect a visible text channel
+- `/channel topic <text>` — Set or clear a channel topic
+- `/channel slowmode <seconds> [channel]` — Set slowmode in seconds or zero to disable
+- `/channel revokefiles [setting] [target] [channel]` — Block or restore files and embedded links
+- `/channel hide <target> [channel]` — Hide a channel from a member or role
+- `/channel unhide <target> [channel]` — Restore a previous visibility setting
+- `/channel talk <role> [channel]` — Toggle a role’s ability to send messages
+- `/channel copyperms <channel> <destination> <confirm>` — Copy overwrites between text channels (owner only)
+- `/channel naughty <confirm>` — Mark this channel as age-restricted for 30 seconds
+- `/channel moveall <voice> <confirm>` — Move members from your voice channel
+- `/channel pin [message]` — Pin a message or the latest message
+- `/channel unpin <message>` — Unpin a message
+- `/channel firstmessage [channel]` — Link to the oldest accessible message
+- `/channel poll <minutes> <question>` — Create a timed yes or no poll
+- `/channel quickpoll <question>` — Post a question with voting reactions
 - `/channelinfo [channel]` — Show information about a visible text channel
 - `/choose <choices>` — Pick a random option
 - `/claim` — Claim this support ticket
-- `/clearwarnings <user>` — Clear warnings for one member
+- `/clearwarnings <user>` — Clear a member’s active warnings
 - `/close` — Archive and close this ticket
+- `/config setup` — Configure the jail and private moderation log
 - `/config alias add <shortcut> <command>` — Add a shortcut to a built-in command
 - `/config alias remove <shortcut>` — Remove a server shortcut
 - `/config alias menu` — List server shortcuts
@@ -39,6 +76,7 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/customs` — List server commands
 - `/daily` — Claim 100 coins every 24 hours
 - `/dashboard` — Open server settings
+- `/drag <user> [voice] [user2] [user3] [user4] [user5]` — Move up to five members to a voice channel
 - `/eco daily` — Claim 100 coins every 24 hours
 - `/eco work` — Earn 25 coins each hour
 - `/eco shop` — Show collectible items
@@ -49,33 +87,62 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/embed <title> <text>` — Send a formatted message
 - `/endgiveaway <message>` — End a giveaway early
 - `/flip` — Flip a coin
+- `/forcenickname set <user> [nickname]` — Keep a member’s nickname fixed
+- `/forcenickname remove <user>` — Stop enforcing a nickname
+- `/forcenickname list` — List enforced nicknames
 - `/giveaway <minutes> <prize>` — Run a giveaway
-- `/giveaway-cancel <message>` — Cancel a giveaway without selecting a winner
 - `/giveaways menu` — List active giveaways in visible channels
 - `/giveaways cancel <message>` — Cancel a giveaway without selecting a winner
 - `/giveaways start <minutes> <prize>` — Run a giveaway
 - `/giveaways end <message>` — End a giveaway early
 - `/giveaways reroll <message>` — Draw a different winner
-- `/giveaways-menu` — List active giveaways in visible channels
 - `/goodbye <channel> [text]` — Choose a goodbye channel and optional message
 - `/help [command]` — Browse commands or look up one command
+- `/history [user] [command] [page]` — Review moderation cases for this server
 - `/inventory` — View your collectibles
 - `/invite` — Get the public server invite
+- `/invoke set <punishment> <delivery> <text>` — Save a custom moderation message
+- `/invoke clear <punishment> <delivery>` — Remove a custom moderation message
+- `/invoke view <punishment> <delivery>` — Preview the configured moderation message
+- `/jail add <user> [duration] [reason] [silent]` — Apply a jail restriction
+- `/jail remove <user> [reason] [silent]` — Remove a jail restriction
+- `/jail list` — List active jail restrictions
 - `/join-to-create setup` — Create a Join to Create lobby and control panel
 - `/join-to-create menu` — Show server settings and the dashboard link
 - `/join-to-create reset <confirm>` — Remove VoiceMaster setup and empty rooms
 - `/join-to-create config` — Show server settings and the dashboard link
 - `/join-to-create panel` — Post room controls here
-- `/kick <user> [reason]` — Remove a member
+- `/kick <user> [reason] [silent]` — Remove a member from the server
 - `/leaderboard` — Top ten members by XP
 - `/levels rank [user]` — Show level and XP
 - `/levels leaderboard view` — Top ten members by XP
-- `/lockdown` — Block @everyone from sending in this channel
+- `/lockdown ignore add [channel]` — Exclude a channel from bulk locks
+- `/lockdown ignore remove [channel]` — Allow bulk locks in a channel
+- `/lockdown ignore list` — View excluded channels
+- `/lockdown channel [channel] [reason]` — Lock a text channel
+- `/lockdown unlock [channel] [reason]` — Restore the previous channel overwrite
+- `/lockdown all <confirm>` — Lock eligible text channels in this server
+- `/lockdown unlockall <confirm>` — Restore only locks applied by Vamp
+- `/lockdown role <role>` — Choose the default lockdown role
+- `/lockdown clear [setting]` — Reset the role or exclusions
 - `/logs message <channel>` — Set a private event log channel
 - `/membercount` — Show this server’s member count
-- `/noautorole` — Stop automatic role assignment
-- `/nogoodbye` — Turn off goodbye messages
-- `/nowelcome` — Turn off welcome messages
+- `/moderation clearwarnings <user>` — Clear a member’s active warnings
+- `/moderation security` — Review the server protection settings
+- `/moderation role <user> <role>` — Toggle a safe role for a member
+- `/moderation setup` — Configure the jail and private moderation log
+- `/moderation settings` — Review moderation settings
+- `/moderation snipe <setting>` — Enable or disable short-lived message recovery
+- `/mute add <user> [duration] [reason] [silent]` — Apply a text restriction
+- `/mute remove <user> [reason] [silent]` — Remove a text restriction
+- `/mute list` — List active text restrictions
+- `/mute image add <user> [duration] [reason] [silent]` — Apply a image restriction
+- `/mute image remove <user> [reason] [silent]` — Remove a image restriction
+- `/mute image list` — List active image restrictions
+- `/mute reaction add <user> [duration] [reason] [silent]` — Apply a reaction restriction
+- `/mute reaction remove <user> [reason] [silent]` — Remove a reaction restriction
+- `/mute reaction list` — List active reaction restrictions
+- `/mute setup` — Configure moderation roles for this server
 - `/nowplaying` — Show the current track
 - `/pause` — Pause playback
 - `/pay <user> <amount>` — Send coins to another member
@@ -85,7 +152,8 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/prefix [symbol]` — Set the server prefix
 - `/premium` — Check personal and server Premium status
 - `/profile` — Show your XP, balance and collectibles
-- `/purge <count>` — Delete recent messages in this channel
+- `/purge chat <count> [user] [type] [message] [text]` — Delete recent unpinned messages using optional filters
+- `/purge reactions <count> [emoji]` — Remove reactions on recent messages
 - `/queue remove <position>` — Remove a queued track
 - `/queue move <position> <new_position>` — Move a queued track
 - `/queue repeat <option>` — Set repeat mode
@@ -93,10 +161,8 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/queue pause` — Pause playback
 - `/queue resume` — Resume playback
 - `/queue stop` — Stop playback
-- `/queue-move <position> <new_position>` — Move a queued track
-- `/queue-remove <position>` — Remove a queued track
-- `/queue-repeat <option>` — Set repeat mode
 - `/rank [user]` — Show level and XP
+- `/rename <user> [nickname]` — Change or reset a nickname
 - `/reroll <message>` — Draw a different winner
 - `/resume` — Resume playback
 - `/role <user> <role>` — Toggle a safe role for a member
@@ -106,14 +172,17 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/roll [sides]` — Roll a die
 - `/room <action> [value]` — Manage your temporary voice room
 - `/run <name> [args]` — Run a custom command
-- `/security` — View the server protection settings
+- `/security` — Review the server protection settings
 - `/serveravatar [user]` — Show a member’s server avatar
 - `/serverbanner` — Show the server banner
 - `/servericon` — Show the server icon
 - `/serverinfo` — Show server details
 - `/shop` — Show collectible items
 - `/skip` — Skip playback
-- `/slowmode <seconds>` — Set slowmode in this channel
+- `/slowmode <seconds> [channel]` — Set slowmode in seconds or zero to disable
+- `/snipe message` — Review a recent deletion
+- `/snipe edit` — Review the previous version of an edited message
+- `/snipe reaction` — Review a removed reaction
 - `/stop` — Stop playback
 - `/style <color> <footer>` — Set Premium embed color and signature
 - `/suggest <text>` — Submit a suggestion for voting
@@ -123,12 +192,16 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/tickets claim` — Claim this support ticket
 - `/tickets close` — Archive and close this ticket
 - `/tickets panel [title]` — Post a dropdown using the default ticket route
-- `/timeout <user> <minutes> [reason]` — Timeout a member
+- `/timeout add <user> [duration] [reason] [silent]` — Apply a Discord timeout for up to 28 days
+- `/timeout remove <user> [reason] [silent]` — End a Discord timeout
+- `/timeout list` — List active Discord timeouts
 - `/tracks` — List songs and artists in the music library
-- `/unban <id> [reason]` — Remove a ban by user ID
+- `/unban user <id> [reason]` — Lift a ban by user ID
+- `/unban all <confirm>` — Start a server-wide unban, excluding protected bans
+- `/unban cancel` — Cancel the active mass unban
 - `/uncustom <name>` — Delete a custom reply
-- `/unlock` — Restore the channel’s previous @everyone send setting
-- `/untimeout <user> [reason]` — End a timeout
+- `/unlock [channel] [reason]` — Restore the previous channel overwrite
+- `/untimeout <user> [reason] [silent]` — End a Discord timeout
 - `/userinfo [user]` — Show member details
 - `/voicemaster setup` — Create a Join to Create lobby and control panel
 - `/voicemaster menu` — Show server settings and the dashboard link
@@ -150,21 +223,93 @@ Use @Vamp followed by a command, or use / with Discord options, or replace it wi
 - `/voicemaster info` — Show the current room and its owner
 - `/voicemaster reset <confirm>` — Remove VoiceMaster setup and empty rooms
 - `/volume [volume]` — View or change volume
-- `/warn <user> [reason]` — Record a warning
-- `/warnings <user>` — Review recent warnings
+- `/warn add <user> [reason] [silent]` — Issue a warning and notify the member
+- `/warn list <user>` — Review a member’s warnings
+- `/warnings <user>` — Review a member’s warnings
 - `/welcome <channel> [text]` — Choose a welcome channel and optional message
 - `/work` — Earn 25 coins each hour
 
-## Comparison
+## Additional moderation prefix commands
 
-Names and syntax are based on public documentation for [VoiceMaster](https://docs.bleed.bot/configuration/voicemaster), [giveaways](https://docs.bleed.bot/miscellaneous/giveaway), [music](https://docs.bleed.bot/miscellaneous/music) and [levels](https://docs.bleed.bot/configuration/level-rewards). Vamp is independent and not affiliated with Bleed. This list covers Vamp only. The same command name does not imply identical internals. /voicemaster menu opens the Vamp dashboard for configuration. The music library is local-only. Ticket routes are configured in the dashboard. No third-party integrations are required.
+- `,setup` — Configure the jail and private moderation log
+- `,slowmode off [channel]` — Disable slowmode
+- `,purge after <count> <message>` — Purge by after
+- `,purge webhooks <count>` — Purge by webhooks
+- `,purge between <count> <message> <end>` — Purge by between
+- `,purge links <count>` — Purge by links
+- `,purge humans <count>` — Purge by humans
+- `,purge endswith <count> <text>` — Purge by endswith
+- `,purge stickers <count>` — Purge by stickers
+- `,purge mentions <count> <user>` — Purge by mentions
+- `,purge activity <count>` — Purge by activity
+- `,purge emoji <count>` — Purge by emoji
+- `,purge startswith <count> <text>` — Purge by startswith
+- `,purge emotes <count>` — Purge by emotes
+- `,purge upto <count> <message>` — Purge by upto
+- `,purge embeds <count>` — Purge by embeds
+- `,purge files <count>` — Purge by files
+- `,purge images <count>` — Purge by images
+- `,purge contains <count> <text>` — Purge by contains
+- `,purge before <count> <message>` — Purge by before
+- `,purge bots <count>` — Purge by bots
+- `,revokefiles on [target] [channel]` — Set file permissions to on
+- `,revokefiles off [target] [channel]` — Set file permissions to off
+- `,modstats [user]` — Review a moderator’s case totals
+- `,moderationhistory <user>` — Review actions by a moderator
+- `,notes clear <user> <confirm>` — Clear private notes for a member
+- `,tempban <user> <duration> [reason]` — Temporarily ban a user
+- `,softban <user> [reason]` — Ban and immediately unban, removing one day of messages
+- `,hardban <user> [reason]` — Protect a ban against bulk unbans
+- `,hardban list` — Review protected bans
+- `,ban purge <days>` — Set the default days of history to delete
+- `,permissions [user]` — View channel permissions
+- `,newmembers` — Show recent joins
+- `,dump <role>` — List members with a role
+- `,clearinvites <confirm>` — Remove the server’s active invites
+- `,raid <minutes> <confirm>` — Remove recent joins after confirmation
+- `,recentban <count> <confirm>` — Ban a limited set of recent joins
+- `,remind <duration> <text>` — Schedule a personal reminder
+- `,remind remove <number>` — Cancel a reminder
+- `,remind clear` — Cancel all your reminders
+- `,reminders` — List your reminders
+- `,temprole <user> <role> <duration>` — Give a safe role for a limited time
+- `,temprole list` — List active temporary roles
+- `,stickyrole add <user> <role>` — Manage a role on rejoin
+- `,stickyrole remove <user> <role>` — Manage a role on rejoin
+- `,stickyrole list` — Review sticky roles
+- `,restrictcommand add <role> <command>` — Manage role restrictions on a command
+- `,restrictcommand remove <role> <command>` — Manage role restrictions on a command
+- `,restrictcommand list` — Manage command restrictions
+- `,restrictcommand reset <confirm>` — Manage command restrictions
+- `,role add <user> <role>` — add a safe member role
+- `,role remove <user> <role>` — remove a safe member role
+- `,role delete <role> <confirm>` — Manage safe roles: delete
+- `,role hoist <role>` — Manage safe roles: hoist
+- `,role mentionable <role>` — Manage safe roles: mentionable
+- `,role restore <user>` — Manage safe roles: restore
+- `,role edit <role> <name>` — Manage safe roles: edit
+- `,role color <role> <color>` — Manage safe roles: color
+- `,role create <name>` — Manage safe roles: create
+- `,role icon <role> <icon>` — Manage safe roles: icon
+- `,role topcolor <color>` — Manage safe roles: topcolor
+- `,role color gradient <role> <color> <second>` — Manage safe roles: color gradient
+- `,role humans <role> <confirm>` — Manage safe roles: humans
+- `,role humans remove <role> <confirm>` — Manage safe roles: humans remove
+- `,role bots <role> <confirm>` — Manage safe roles: bots
+- `,role bots remove <role> <confirm>` — Manage safe roles: bots remove
+- `,role has <role> <source> <confirm>` — Manage safe roles: has
+- `,role has remove <role> <source> <confirm>` — Manage safe roles: has remove
+- `,role cancel` — Manage safe roles: cancel
+- `,stripstaff <user> <confirm>` — Remove configured staff roles (owner only)
+- `,staffrole <role>` — Toggle a staff role for stripstaff (owner only)
+- `,modsettings` — Review moderation settings
+- `,archive <id>` — Review pinned text preserved from a replaced channel
+- `,modsettings snipe <setting>` — Enable or disable short-lived message recovery
 
-## Prefixes and aliases
+## Moderation shortcuts
 
-Vamp keeps the default comma, slash commands and mentions. For example, use `@Vamp play Moonlight Luna`, `,play Moonlight Luna` or `/play query:Moonlight Luna`. See [music setup](tracks/README.md) to connect your own audio to a YouTube video ID. Change the prefix with `,prefix set !!` and return to the default with `!!prefix reset`.
-
-Use `,alias add bye ban {0} Rule violation` to define a shortcut. `,bye @member` runs the same permission and role checks as a normal ban. Manage shortcuts with `/config alias add`, `/config alias menu` and `/config alias remove`. You can use argument slots like `{0}` and `{1}` with a prefix command. Shortcuts cannot call each other. Each server has its own shortcuts.
+`,config setup` → `,setup` · `,setupmute` → `,mute setup` · `,warn` → `,warn add` · `,warnings` → `,warn list` · `,timeout` → `,timeout add` · `,untimeout` → `,timeout remove` · `,unban` → `,unban user` · `,lockdown` → `,lockdown channel` · `,unlock` → `,lockdown unlock` · `,unlock all` → `,lockdown unlockall` · `,lockdown ignore` → `,lockdown ignore add` · `,purge` → `,purge chat` · `,slowmode` → `,channel slowmode` · `,slowmode on` → `,channel slowmode` · `,jail` → `,jail add` · `,unjail` → `,jail remove` · `,jaillist` → `,jail list` · `,mute` → `,mute add` · `,unmute` → `,mute remove` · `,imute` → `,mute image add` · `,iunmute` → `,mute image remove` · `,rmute` → `,mute reaction add` · `,runmute` → `,mute reaction remove` · `,forcenickname` → `,forcenickname set` · `,unbanall` → `,unban all` · `,unbanall cancel` → `,unban cancel` · `,caselog` → `,case view` · `,reason` → `,case reason` · `,notes` → `,case notes menu` · `,history view` → `,case view` · `,history remove` → `,case remove` · `,history removeall` → `,case removeall` · `,proof` → `,case proof menu` · `,proof list` → `,case proof menu` · `,remind add` → `,remind` · `,remind delete` → `,remind remove` · `,remind list` → `,reminders` · `,remind cancel` → `,remind remove` · `,proof view` → `,case proof menu` · `,proof set` → `,case proof add` · `,thread watch list` → `,channel thread watchlist` · `,nuke now` → `,channel nuke now` · `,restrictcommand` → `,restrictcommand list` · `,stickyrole` → `,stickyrole list` · `,nuke` → `,channel nuke now` · `,snipe` → `,snipe message` · `,notes menu` → `,case notes menu` · `,notes add` → `,case notes add` · `,notes remove` → `,case notes remove` · `,proof menu` → `,case proof menu` · `,proof add` → `,case proof add` · `,proof remove` → `,case proof remove` · `,thread add` → `,channel thread add` · `,thread remove` → `,channel thread remove` · `,thread rename` → `,channel thread rename` · `,thread lock` → `,channel thread lock` · `,thread unlock` → `,channel thread unlock` · `,thread watch` → `,channel thread watch` · `,thread watchlist` → `,channel thread watchlist` · `,nuke add` → `,channel nuke add` · `,nuke archive` → `,channel nuke archive` · `,nuke remove` → `,channel nuke remove` · `,nuke view` → `,channel nuke view` · `,nuke list` → `,channel nuke list` · `,info` → `,channel info` · `,topic` → `,channel topic` · `,revokefiles` → `,channel revokefiles` · `,hide` → `,channel hide` · `,unhide` → `,channel unhide` · `,talk` → `,channel talk` · `,copyperms` → `,channel copyperms` · `,naughty` → `,channel naughty` · `,moveall` → `,channel moveall` · `,pin` → `,channel pin` · `,unpin` → `,channel unpin` · `,firstmessage` → `,channel firstmessage` · `,quickpoll` → `,channel quickpoll` · `,ban recent` → `,case recentbans`
 
 ## Coverage
 
-Vamp supports 95 top-level slash commands and 144 complete paths, plus shortcuts and server-specific replies. This is a partial match to Bleed's public catalog, not a drop-in replacement. The comparison is limited to the commands listed here. Vamp uses its own arguments and permissions, local music only, and single-winner giveaways. It does not include third-party music providers, social feeds, or Bleed-specific scripting and security features. For a current reference see [Bleed’s documentation](https://docs.bleed.bot/overview/introduction). Keep Vamp's Message Content intent enabled for comma commands.
+Vamp registers 95 top-level slash commands and 218 complete slash paths. The 256 built-in command keys include prefix-only commands and exclude aliases and server replies. The moderation paths follow the [public catalog](https://bleed.bot/commands?category=moderation); Vamp is independent and is not affiliated with Bleed. See [Moderation](MODERATION.md) for limitations.

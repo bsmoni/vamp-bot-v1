@@ -27,6 +27,8 @@ async function start() {
     intents: [
       I.Guilds,
       I.GuildMessages,
+      I.GuildMessageReactions,
+      I.GuildModeration,
       I.MessageContent,
       I.GuildMembers,
       I.GuildVoiceStates,

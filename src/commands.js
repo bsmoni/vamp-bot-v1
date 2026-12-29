@@ -6,10 +6,16 @@ import {
   ApplicationIntegrationType,
   InteractionContextType,
 } from 'discord.js'
+import {
+  modSpecs,
+  modGroups,
+  modAliases,
+  modPaths,
+  modReserved,
+} from './mod-specs.js'
 import { check, id, response } from './config.js'
 import { voiceSpecs, voiceGroup, joinGroup } from './voice-commands.js'
 const user = 'user:Member',
-  reason = '?reason:Reason',
   name = 'name:Command name',
   text = 'text:Message'
 const member = '?user:Member (defaults to you)'
@@ -36,13 +42,17 @@ function group(category, rows) {
           ? 'Integer'
           : key === 'target'
             ? 'Mentionable'
-            : key === 'channel'
+            : ['channel', 'destination', 'voice'].includes(key)
               ? 'Channel'
-              : ['user', 'member'].includes(key)
+              : ['user', 'member', 'user2', 'user3', 'user4', 'user5'].includes(
+                    key,
+                  )
                 ? 'User'
-                : key === 'role'
+                : ['role', 'source'].includes(key)
                   ? 'Role'
-                  : 'String',
+                  : key === 'silent'
+                    ? 'Boolean'
+                    : 'String',
         min: +min,
         max: +max,
       }
@@ -109,70 +119,7 @@ group('Server', [
   ],
   ['embed', 'Send a formatted message', ['title:Short title', text], admin],
 ])
-group('Moderation', [
-  ['warn', 'Record a warning', [user, reason], 'ModerateMembers', true],
-  ['warnings', 'Review recent warnings', [user], 'ModerateMembers', true],
-  [
-    'clearwarnings',
-    'Clear warnings for one member',
-    [user],
-    'ModerateMembers',
-    true,
-  ],
-  [
-    'timeout',
-    'Timeout a member',
-    [user, 'minutes/1/40320:Minutes', reason],
-    'ModerateMembers',
-    true,
-  ],
-  ['untimeout', 'End a timeout', [user, reason], 'ModerateMembers', true],
-  ['kick', 'Remove a member', [user, reason], 'KickMembers', true],
-  ['ban', 'Ban a member', [user, reason], 'BanMembers', true],
-  [
-    'purge',
-    'Delete recent messages in this channel',
-    ['count/1/100:Messages to delete'],
-    'ManageMessages',
-    true,
-  ],
-  [
-    'slowmode',
-    'Set slowmode in this channel',
-    ['seconds/0/21600:Seconds, or zero to disable'],
-    'ManageChannels',
-    true,
-  ],
-  [
-    'unban',
-    'Remove a ban by user ID',
-    ['id:User ID', reason],
-    'BanMembers',
-    true,
-  ],
-  [
-    'lockdown',
-    'Block @everyone from sending in this channel',
-    [],
-    'ManageRoles',
-    true,
-  ],
-  [
-    'unlock',
-    'Restore the channel’s previous @everyone send setting',
-    [],
-    'ManageRoles',
-    true,
-  ],
-  [
-    'role',
-    'Toggle a safe role for a member',
-    [user, 'role:Role'],
-    'ManageRoles',
-    true,
-  ],
-  ['security', 'View the server protection settings', [], admin, true],
-])
+group('Moderation', modSpecs)
 group('Community', [
   [
     'giveaways-menu',
@@ -291,8 +238,6 @@ export const shortcuts = {
   q: 'queue',
   jtc: 'join-to-create',
   joincreate: 'join-to-create',
-  mute: 'timeout',
-  unmute: 'untimeout',
   clear: 'purge',
   av: 'avatar',
   ui: 'userinfo',
@@ -307,6 +252,15 @@ export const shortcuts = {
   open: 'ticket',
 }
 export const groups = {
+  ...modGroups,
+  moderation: {
+    clearwarnings: 'clearwarnings',
+    security: 'security',
+    role: 'role',
+    setup: 'setup',
+    settings: 'modsettings',
+    snipe: 'modsettings-snipe',
+  },
   giveaways: {
     menu: 'giveaways-menu',
     cancel: 'giveaway-cancel',
@@ -343,6 +297,7 @@ export const groups = {
   },
   autorole: { add: 'autorole', remove: 'noautorole' },
   config: {
+    setup: 'setup',
     alias: { add: 'alias-add', remove: 'alias-remove', menu: 'alias-menu' },
     welcome: { add: 'welcome', remove: 'nowelcome' },
     goodbye: { add: 'goodbye', remove: 'nogoodbye' },
@@ -400,6 +355,27 @@ group('Setup', [
 const has = (o, k) => Object.hasOwn(o, k)
 export function resolve(key, parts) {
   if (has(shortcuts, key)) key = shortcuts[key]
+  if (
+    key === 'mute' &&
+    /^<@!?\d+>$|^\d{17,20}$/.test(parts[0] || '') &&
+    /^\d+$/.test(parts[1] || '')
+  )
+    return { key: 'timeout' }
+  for (let count = Math.min(2, parts.length); count >= 0; --count) {
+    const path = [key, ...parts.slice(0, count)].join(' ').toLowerCase()
+    const route = modAliases.get(path)
+    if (
+      route &&
+      !(
+        count === 0 &&
+        has(groups, key) &&
+        has(groups[key], parts[0]?.toLowerCase())
+      )
+    ) {
+      parts.splice(0, count)
+      return { key: route }
+    }
+  }
   if (key === 'config-alias') {
     key = 'config'
     parts.unshift('alias')
@@ -425,9 +401,9 @@ function addOptions(b, args) {
     b['add' + a.type + 'Option']((o) => {
       o.setName(a.key).setDescription(a.desc).setRequired(!a.optional)
       if (a.type === 'Integer') o.setMinValue(a.min).setMaxValue(a.max)
-      if (a.key === 'setting')
+      if (a.key === 'setting' && a.desc === 'On or Off')
         o.addChoices({ name: 'On', value: 'on' }, { name: 'Off', value: 'off' })
-      if (a.type === 'Channel') o.addChannelTypes(0)
+      if (a.type === 'Channel') o.addChannelTypes(a.key === 'voice' ? 2 : 0)
       if (a.type === 'String')
         o.setMaxLength(
           a.key === 'reply'
@@ -443,8 +419,44 @@ function addOptions(b, args) {
   return b
 }
 export function slash() {
+  // These existing names stay available to moderators after the grouped rollout.
+  const directModeration = new Set([
+    'kick',
+    'ban',
+    'history',
+    'rename',
+    'drag',
+    'warnings',
+    'clearwarnings',
+    'security',
+    'unlock',
+    'role',
+    'slowmode',
+    'untimeout',
+  ])
+  const groupedOnly = new Set([
+    'alias-add',
+    'alias-menu',
+    'alias-remove',
+    'noautorole',
+    'nowelcome',
+    'nogoodbye',
+    'queue-remove',
+    'queue-move',
+    'queue-repeat',
+    'giveaways-menu',
+    'giveaway-cancel',
+    'logs',
+    'autorole',
+    'queue',
+  ])
   const all = [...commands.values()]
-    .filter((c) => !has(groups, c.key) && !c.key.startsWith('vm-'))
+    .filter(
+      (c) =>
+        !groupedOnly.has(c.key) &&
+        !c.key.startsWith('vm-') &&
+        (!modPaths.has(c.key) || directModeration.has(c.key)),
+    )
     .map((c) => {
       const b = new SlashCommandBuilder()
         .setName(c.key)
@@ -460,6 +472,13 @@ export function slash() {
       .setDescription('Vamp • ' + name)
       .setContexts(0)
       .setIntegrationTypes(0)
+    const permissions = new Set(
+      Object.values(sub)
+        .flatMap((v) => (typeof v === 'string' ? [v] : Object.values(v)))
+        .map((v) => commands.get(v).perm),
+    )
+    if (permissions.size === 1 && [...permissions][0])
+      b.setDefaultMemberPermissions(P[[...permissions][0]])
     for (const [key, v] of Object.entries(sub)) {
       if (typeof v === 'object')
         b.addSubcommandGroup((g) => {
@@ -488,7 +507,7 @@ export function slash() {
 export function usage(c, p) {
   return (
     p +
-    c.key
+    (modPaths.get(c.key) || c.key)
       .replace(/^vm-/, 'voicemaster ')
       .replace(/^alias-/, 'config alias ')
       .replace(/^queue-/, 'queue ')
@@ -520,9 +539,79 @@ export function parsePrefix(input, p) {
   if (!c) return { key, args: { args: words.join(' ') } }
   const args = {},
     list = c.args
+  if (c.category === 'Moderation') {
+    if (list.some((a) => a.key === 'silent') && words.at(-1) === '--silent') {
+      args.silent = true
+      words.pop()
+    }
+    if (key === 'ban' && words[1] && /^\d+[mhdw]$/i.test(words[1]))
+      args.duration = words.splice(1, 1)[0]
+    if (key === 'timeout' && words[1] && !/^\d+[mhdw]?$/i.test(words[1]))
+      words.splice(1, 0, '10m')
+    if (key === 'timeout' && /^\d+$/.test(words[1] || '')) {
+      check(
+        +words[1] >= 1 && +words[1] <= 40320,
+        'Timeout must be 1–40320 minutes.',
+      )
+      args.minutes = +words[1]
+    }
+    if (
+      key === 'purge' &&
+      words.length > 1 &&
+      /^https:\/\/discord\.com\/channels\//.test(words[1])
+    )
+      args.message = words.splice(1, 1)[0]
+    if (
+      key === 'purge' &&
+      !args.message &&
+      words.length > 1 &&
+      !/^<@!?\d+>$|^\d{17,20}$/.test(words[1])
+    ) {
+      args.text = words.splice(1).join(' ')
+    }
+    if (key === 'drag' && words.length > 1 && /^<@!?\d+>$/.test(words[1]))
+      words.splice(1, 0, '-')
+
+    if (
+      key === 'history' &&
+      words[0] &&
+      !/^<@!?\d+>$|^\d{17,20}$/.test(words[0])
+    )
+      args.command = words.shift()
+    if (
+      ['mute-add', 'mute-reaction-add', 'mute-image-add', 'jail-add'].includes(
+        key,
+      ) &&
+      words[1] &&
+      !/^\d+[mhdw]$/i.test(words[1])
+    )
+      args.reason = words.splice(1).join(' ')
+    if (
+      ['lockdown', 'unlock'].includes(key) &&
+      words[0] &&
+      !/^<#\d+>$|^\d{17,20}$/.test(words[0])
+    )
+      args.reason = words.splice(0).join(' ')
+    if (
+      key === 'channel-revokefiles' &&
+      words[0] &&
+      !/^(on|off)$/i.test(words[0])
+    )
+      words.unshift('off')
+  }
   for (const [i, a] of list.entries()) {
+    if (Object.hasOwn(args, a.key) || a.type === 'Boolean') continue
     const val =
-      i === list.length - 1 ? words.splice(0).join(' ') : words.shift()
+      i === list.length - 1 ||
+      list
+        .slice(i + 1)
+        .every((v) => v.type === 'Boolean' || Object.hasOwn(args, v.key)) ||
+      (['reason', 'text'].includes(a.key) &&
+        c.category === 'Moderation' &&
+        key !== 'purge')
+        ? words.splice(0).join(' ')
+        : words.shift()
+    if (val === '-' && a.optional) continue
     if (!val) {
       check(a.optional, 'Use ' + usage(c, p))
       continue
@@ -546,7 +635,13 @@ export function parsePrefix(input, p) {
       )
       check(id.safeParse(v).success, 'Mention a ' + a.key + ' or use its ID.')
       args[a.key] = v
-    } else args[a.key] = val
+    } else {
+      check(
+        val.length <= (['reply', 'text'].includes(a.key) ? 1500 : 300),
+        'That argument is too long.',
+      )
+      args[a.key] = val
+    }
   }
   check(!words.length, 'Use ' + usage(c, p))
   return { key, args }
@@ -559,8 +654,9 @@ export function parseSlash(i) {
   const { key } = resolve(i.commandName, parts),
     c = commands.get(key),
     args = {}
+  check(c, 'Command is unavailable.')
   for (const a of c.args) {
-    const v = i.options['get' + a.type](a.key, !a.optional)
+    const v = i.options['get' + a.type]?.(a.key, !a.optional)
     if (v != null) args[a.key] = typeof v === 'object' ? v.id : v
   }
   return { key: c.key, args }
@@ -575,6 +671,7 @@ export function validated(name, body) {
     !commands.has(out.data.name) &&
       !has(groups, out.data.name) &&
       !has(shortcuts, out.data.name) &&
+      !modReserved.has(out.data.name) &&
       out.data.name !== 'config-alias',
     'That name is reserved by Vamp.',
   )

@@ -1,118 +1,147 @@
 import { PermissionFlagsBits as P } from 'discord.js'
-import { check, id } from './config.js'
-import { live, target, safeRole } from './permissions.js'
-import { clean, log } from './common.js'
-export async function moderate({ db, g, m, st, key, args: a, ch }) {
-  const uid = a.user
-  const reason = (a.reason || 'No reason supplied').slice(0, 300)
-  const why = 'Vamp: ' + m.id + ' • ' + reason
-  let action = key + ' ' + (uid || ch.id),
-    result
-  if (key === 'warnings') {
-    const { rows } = await db.query(
-      'SELECT reason,moderator,id FROM warnings WHERE guild=$1 AND uid=$2 ORDER BY id DESC LIMIT 10',
-      [g.id, uid],
-    )
-    return (
-      rows
-        .map((v) => '#' + v.id + ' • ' + clean(v.reason) + ' — ' + v.moderator)
-        .join('\n')
-        .slice(0, 1850) || 'No warnings.'
-    )
-  }
+import { check } from './config.js'
+import { live } from './permissions.js'
+import { state } from './db.js'
+import { commands, resolve } from './commands.js'
+import { auditAction, removeEffect, requireBoth } from './mod-utils.js'
+import { punish, move, nickname, misc } from './mod-members.js'
+import { restriction, setup, restoreExpired } from './mod-restrictions.js'
+import { roles, restrictions } from './mod-roles.js'
+import { cases, invokes, reminders, deliverReminders } from './mod-cases.js'
+import {
+  purge,
+  channelMessages,
+  snipe,
+  modSettings,
+  endPoll,
+} from './mod-messages.js'
+import { channelAction } from './mod-channels.js'
+import { nuke, scheduled } from './mod-replace.js'
+export async function moderate(ctx) {
+  const { key, g } = ctx
+  const command = commands.get(key)
+  check(command?.category === 'Moderation', 'Unknown moderation command.')
+  if (command.perm) requireBoth(ctx, P[command.perm], ctx.ch)
+  const restricted = await restrictions(ctx, resolve, commands)
+  if (restricted) return restricted
+  if (
+    key.startsWith('case-') ||
+    [
+      'warnings',
+      'history',
+      'notes-clear',
+      'moderationhistory',
+      'modstats',
+    ].includes(key)
+  )
+    return cases(ctx)
+  if (key.startsWith('invoke-')) return invokes(ctx)
+  if (key.startsWith('remind')) return reminders(ctx)
+  if (key.startsWith('snipe-')) return snipe(ctx)
+  if (key.startsWith('modsettings')) return modSettings(ctx)
+  if (key.startsWith('purge')) return purge(ctx)
+  if (key === 'archive' || key.startsWith('channel-nuke-')) return nuke(ctx)
+  if (
+    [
+      'channel-pin',
+      'channel-unpin',
+      'channel-poll',
+      'channel-quickpoll',
+      'channel-firstmessage',
+    ].includes(key)
+  )
+    return channelMessages(ctx)
+  if (key === 'drag' || key === 'channel-moveall') return move(ctx)
+  if (
+    key.startsWith('channel-') ||
+    key.startsWith('revokefiles-') ||
+    ['lockdown', 'unlock', 'slowmode', 'slowmode-off'].includes(key) ||
+    key.startsWith('lockdown-')
+  )
+    return channelAction(ctx)
+  if (key === 'rename' || key.startsWith('forcenickname-')) return nickname(ctx)
+  if (key === 'setup' || key === 'mute-setup') return setup(ctx)
+  if (key.startsWith('jail-') || key.startsWith('mute-'))
+    return restriction(ctx)
+  if (
+    key.startsWith('role') ||
+    key.startsWith('temprole') ||
+    key.startsWith('stickyrole') ||
+    ['staffrole', 'stripstaff'].includes(key)
+  )
+    return roles(ctx)
+  if (
+    [
+      'permissions',
+      'newmembers',
+      'dump',
+      'clearinvites',
+      'raid',
+      'recentban',
+    ].includes(key)
+  )
+    return misc(ctx)
   if (key === 'security')
     return ['spam', 'links', 'raid']
-      .map((k) => k + ': ' + (st.s[k] ? 'on' : 'off'))
+      .map((k) => k + ': ' + (ctx.st.s[k] ? 'on' : 'off'))
       .join('\n')
-  if (key === 'unban') {
-    check(id.safeParse(a.id).success, 'Enter a user ID.')
-    await g.bans.remove(a.id, why)
-    action = key + ' ' + a.id
-  } else if (key === 'purge') {
-    check(
-      ch
-        .permissionsFor(g.members.me)
-        ?.has([P.ManageMessages, P.ReadMessageHistory]),
-      'Give Vamp Manage Messages and Read Message History.',
-    )
-    const messages = await ch.messages.fetch({ limit: a.count })
-    const eligible = messages.filter(
-      (v) => !v.pinned && v.createdTimestamp > Date.now() - 1209500000,
-    )
-    const deleted = eligible.size
-      ? (await ch.bulkDelete(eligible, true)).size
-      : 0
-    result = 'Deleted ' + deleted + ' recent unpinned messages.'
-  } else if (key === 'slowmode') await ch.setRateLimitPerUser(a.seconds, why)
-  else if (key === 'lockdown' || key === 'unlock') {
-    const old = ch.permissionOverwrites.cache.get(g.id)
-    const prior = old?.allow.has(P.SendMessages)
-      ? true
-      : old?.deny.has(P.SendMessages)
-        ? false
-        : null
-    if (key === 'lockdown') {
-      const r = await db.query(
-        'INSERT INTO locks(guild,channel,previous) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-        [g.id, ch.id, prior],
-      )
-      check(r.rowCount, 'Already locked by Vamp.')
-      try {
-        await ch.permissionOverwrites.edit(g.id, { SendMessages: false })
-      } catch (e) {
-        await db.query('DELETE FROM locks WHERE guild=$1 AND channel=$2', [
-          g.id,
-          ch.id,
-        ])
-        throw e
-      }
-    } else {
-      const r = await db.query(
-        'SELECT previous FROM locks WHERE guild=$1 AND channel=$2',
-        [g.id, ch.id],
-      )
-      check(
-        r.rowCount && prior === false,
-        'No active Vamp lock, or channel settings changed.',
-      )
-      await ch.permissionOverwrites.edit(g.id, {
-        SendMessages: r.rows[0].previous,
-      })
-      await db.query('DELETE FROM locks WHERE guild=$1 AND channel=$2', [
-        g.id,
-        ch.id,
-      ])
-    }
-  } else {
-    const other = await live(g, uid)
-    target(m, other)
-    if (key === 'role') {
-      const role = g.roles.cache.get(a.role)
-      safeRole(g, role, m)
-      if (other.roles.cache.has(role.id)) await other.roles.remove(role, why)
-      else await other.roles.add(role, why)
-      action += ' • ' + role.id
-    } else if (key === 'warn')
+  check(g.available !== false, 'Server unavailable.')
+  return punish(ctx)
+}
+export async function moderationTick(client, db) {
+  await deliverReminders(client, db)
+  const { rows } = await db.query(
+    'SELECT * FROM mod_effects WHERE expires<=now() ORDER BY expires LIMIT 30',
+  )
+  for (const row of rows) {
+    const g = client.guilds.cache.get(row.guild)
+    if (!g?.available) continue
+    const ctx = { g, db, m: { id: row.actor }, st: await state(db, g.id) }
+    try {
+      if (row.kind === 'poll') await endPoll(g, row)
+      else if (row.kind === 'nsfw') {
+        const ch = g.channels.cache.get(row.uid)
+        if (ch?.nsfw) await ch.setNSFW(false, 'Vamp’s 30 second timer ended')
+      } else if (row.kind === 'tempban') {
+        const ban = await g.bans
+          .fetch({ user: row.uid, force: true })
+          .catch((e) => {
+            if (e.code === 10026) return null
+            throw e
+          })
+        if (ban?.reason === row.value)
+          await g.bans.remove(row.uid, 'Vamp temporary ban expired')
+      } else if (row.kind !== 'timeout') await restoreExpired(ctx, row)
+      await removeEffect(ctx, row.kind, row.uid)
+      if (row.kind !== 'timeout')
+        await auditAction(ctx, 'Expired ' + row.kind + ' for ' + row.uid)
+    } catch {
       await db.query(
-        'INSERT INTO warnings(guild,uid,moderator,reason) VALUES($1,$2,$3,$4)',
-        [g.id, uid, m.id, reason],
+        "UPDATE mod_effects SET expires=now()+interval '5 minutes' WHERE guild=$1 AND kind=$2 AND uid=$3",
+        [g.id, row.kind, row.uid],
       )
-    else if (key === 'clearwarnings')
-      await db.query('DELETE FROM warnings WHERE guild=$1 AND uid=$2', [
-        g.id,
-        uid,
-      ])
-    else if (key === 'kick') {
-      check(other.kickable, 'Vamp cannot kick this member.')
-      await other.kick(why)
-    } else if (key === 'ban') {
-      check(other.bannable, 'Vamp cannot ban this member.')
-      await other.ban({ reason: why })
-    } else if (key === 'timeout' || key === 'untimeout') {
-      check(other.moderatable, 'Vamp cannot timeout this member.')
-      await other.timeout(key === 'timeout' ? a.minutes * 60000 : null, why)
-    } else check(false, 'Unknown action.')
+      await auditAction(
+        ctx,
+        'Could not expire ' +
+          row.kind +
+          ' for ' +
+          row.uid +
+          '. Check permissions. Retrying in 5 minutes.',
+      )
+    }
   }
-  await log(db, g, st.s, m.id, action + (a.reason ? ' • ' + reason : ''))
-  return result || action + ' completed.'
+  await scheduled(client, db)
+}
+export async function banRemoved(db, ban) {
+  const { rows } = await db.query(
+    "SELECT * FROM mod_effects WHERE guild=$1 AND uid=$2 AND kind='hardban'",
+    [ban.guild.id, ban.user.id],
+  )
+  if (!rows.length) return
+  const actor = await live(ban.guild, rows[0].actor)
+  check(
+    actor.id === ban.guild.ownerId && actor.permissions.has(P.BanMembers),
+    'Hardban authorization expired.',
+  )
+  await ban.guild.bans.create(ban.user.id, { reason: rows[0].value })
 }
