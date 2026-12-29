@@ -11,6 +11,8 @@ import { state, customize } from './db.js'
 import { publishPanel, removePanel } from './tickets.js'
 import { brand, storeLink, personal, linkPremium } from './subscription.js'
 import { validated, slash } from './commands.js'
+import { editGreeting, greetingInfo } from './greeting-editor.js'
+import { loadWelcomeImage } from './welcome-upload.js'
 const token = () => randomBytes(32).toString('hex')
 const hash = (s) => createHash('sha256').update(s).digest('hex')
 const equal = (a, b) =>
@@ -235,7 +237,8 @@ export function web(client, db, conf, access = {}) {
   app.get('/api/g/:gid', async (req, res) => {
     const { g, m, st } = req.ctx
     const channels = visibleChannels(g, m)
-    const [cmds, panels, activity] = await Promise.all([
+    const [greetings, cmds, panels, activity] = await Promise.all([
+      greetingInfo(db, g.id),
       db.query('SELECT name,body FROM responses WHERE guild=$1 ORDER BY name', [
         g.id,
       ]),
@@ -252,6 +255,15 @@ export function web(client, db, conf, access = {}) {
     res.json({
       name: g.name,
       settings: st.s,
+      greetings,
+      member: {
+        display: m.displayName,
+        username: m.user.username,
+        id: m.id,
+        count:
+          g.memberCount || g.approximateMemberCount || g.members.cache.size,
+        boosts: g.premiumSubscriptionCount || 0,
+      },
       revision: st.revision,
       premium: st.premium,
       subscribed: await personal(db, client, conf, m.id).catch(() => null),
@@ -273,6 +285,25 @@ export function web(client, db, conf, access = {}) {
       rate: g.maximumBitrate / 1000,
     })
   })
+  app.get('/api/g/:gid/greetings/:kind/image', async (req, res) => {
+    const { g, db } = req.ctx
+    const { kind } = req.params
+    const info = await greetingInfo(db, g.id)
+    if (!['welcome', 'goodbye'].includes(kind) || !info?.[kind]?.format)
+      return res.sendStatus(404)
+    const file = await loadWelcomeImage(db, g.id, kind)
+    if (!file) return res.sendStatus(404)
+    res.type(file.name).send(file.attachment)
+  })
+  // Only this authenticated route accepts a base64-encoded 4 MiB image.
+  app.post(
+    '/api/g/:gid/greetings',
+    express.json({ limit: '6mb', strict: true }),
+    async (req, res) => {
+      await editGreeting(req.ctx, req.body)
+      res.json({ ok: true })
+    },
+  )
   app.use('/api/g/:gid', express.json({ limit: '1550kb', strict: true }))
   app.post('/api/g/:gid/:action', async (req, res) => {
     const ctx = req.ctx,

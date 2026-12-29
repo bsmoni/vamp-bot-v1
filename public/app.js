@@ -6,6 +6,7 @@ let me,
   view,
   notice,
   locked = false
+let greetingKind = 'welcome'
 const el = (tag, props = {}, ...nodes) => {
   const n = document.createElement(tag)
   for (const [key, v] of Object.entries(props))
@@ -183,7 +184,7 @@ const tabs = {
     () =>
       settings(
         'Server settings',
-        'Use {user}, {server} and {server.memberCount}. Use /config welcome menu for extra channels and /autorole menu for all join roles.',
+        'Use {user}, {server} and {server.memberCount}. Open Welcome & Goodbye for embeds, GIFs and social links.',
         {
           prefix: ['Prefix', input(s().prefix, 8)],
           autorole: ['New member role', select(g.roles, s().autorole)],
@@ -208,6 +209,14 @@ const tabs = {
             'Notify the joining member when using {user} or {user.mention}',
             toggle('welcomePing'),
           ],
+          goodbyeStyle: [
+            'Goodbye style',
+            select(
+              ['embed', 'card', 'text'].map((id) => ({ id, name: id })),
+              s().goodbyeStyle,
+              null,
+            ),
+          ],
           welcomeDM: ['Send a private greeting on join', toggle('welcomeDM')],
           welcomeDMText: ['Private greeting', area(s().welcomeDMText)],
           goodbyeText: ['Goodbye message', area(s().goodbyeText)],
@@ -219,6 +228,7 @@ const tabs = {
         },
       ),
   ],
+  greetings: ['Welcome & Goodbye', greetingPage],
   security: [
     'Security',
     () =>
@@ -283,6 +293,382 @@ const tabs = {
   commands: ['Command list', commandPage],
   premium: ['Premium', premiumPage],
 }
+function greetingPage() {
+  const kind = greetingKind
+  const welcome = kind === 'welcome'
+  const title = welcome ? 'Welcome' : 'Goodbye'
+  const serverPath = path()
+  const settings = s()
+  const saved = g.greetings?.[kind] || {}
+  const design = saved.design || { title: '', footer: '', links: [] }
+  const member = g.member
+  const extra = settings.greetingRoutes.filter((route) => route.kind === kind)
+  const dest = channel(0, settings[kind], 'Disabled')
+  const style = select(
+    [
+      { id: 'embed', name: 'Embed' },
+      { id: 'card', name: 'Member card' },
+      { id: 'text', name: 'Text' },
+    ],
+    settings[kind + 'Style'],
+    null,
+  )
+  const heading = input(design.title, 120)
+  const footer = input(design.footer, 100)
+  const body = area(settings[kind + 'Text'])
+  const ping = toggle('welcomePing')
+  const dm = toggle('welcomeDM')
+  const privateText = area(settings.welcomeDMText)
+  const seconds = number(settings[kind + 'Seconds'], 0, 60)
+  const editor = el('form', { class: 'greeting-editor' })
+  const preview = el('div', { class: 'greeting-preview' })
+  const upload = el('input', {
+    type: 'file',
+    accept: 'image/png,image/jpeg,image/webp,image/gif',
+  })
+  const media = el('div', { class: 'media-row' })
+  const links = el('div', { class: 'social-list' })
+  const addLink = button('+ Add link', () => appendLink())
+  const save = el(
+    'button',
+    { type: 'submit', class: 'primary', disabled: !g.greetings },
+    'Save changes',
+  )
+  const embed = el(
+    'div',
+    { class: 'embed-fields' },
+    label('Embed title', heading),
+    label('Footer', footer),
+  )
+  const privateField = label('Private message', privateText)
+  const switcher = el('div', {
+    class: 'event-switch',
+    role: 'group',
+    ariaLabel: 'Greeting type',
+  })
+  for (const [value, name] of [
+    ['welcome', 'Welcome'],
+    ['goodbye', 'Goodbye'],
+  ]) {
+    const toggleTab = button(name, () => {
+      if (kind === value || locked) return
+      if (
+        editor.hasAttribute('data-unsaved') &&
+        !window.confirm('Discard unsaved changes?')
+      )
+        return
+      greetingKind = value
+      greetingPage()
+    })
+    toggleTab.setAttribute('aria-pressed', String(kind === value))
+    switcher.append(toggleTab)
+  }
+  heading.placeholder = title
+  footer.placeholder = settings.footer
+  body.required = true
+  body.rows = 4
+  privateText.required = true
+  privateField.hidden = !dm.checked
+  const imagePath =
+    '/api/' +
+    serverPath +
+    '/greetings/' +
+    kind +
+    '/image?revision=' +
+    g.revision
+  let image = saved.format ? imagePath : ''
+  let newFile
+  const fileName = el('span', { class: 'small' })
+  const remove = button('Remove image', () => {
+    newFile = null
+    if (image.startsWith('blob:')) URL.revokeObjectURL(image)
+    upload.value = ''
+    image = ''
+    changed()
+  })
+  const replace = button('Choose file', () => upload.click())
+  upload.hidden = true
+  upload.onchange = () => {
+    const file = upload.files[0]
+    upload.value = ''
+    if (!file) return
+    if (
+      file.size > 4 * 1024 * 1024 ||
+      !file.size ||
+      !['image/gif', 'image/png', 'image/jpeg', 'image/webp'].includes(
+        file.type,
+      )
+    ) {
+      toast('Choose a PNG, JPG, WebP or GIF up to 4 MB.', true)
+      return
+    }
+    newFile = file
+    if (image.startsWith('blob:')) URL.revokeObjectURL(image)
+    image = URL.createObjectURL(file)
+    changed()
+  }
+  media.append(upload, replace, remove, fileName)
+  const fields = []
+  function appendLink(link) {
+    const name = input(link?.label || '', 50)
+    const url = input(link?.url || '', 512, 'url')
+    name.placeholder = 'Instagram'
+    url.placeholder = 'https://…'
+    name.setAttribute('aria-label', 'Link label')
+    url.setAttribute('aria-label', 'Link URL')
+    name.required = url.required = true
+    url.pattern = 'https://.+'
+    const item = { name, url }
+    const del = button('Remove', () => {
+      item.row.remove()
+      fields.splice(fields.indexOf(item), 1)
+      changed()
+    })
+    del.setAttribute('aria-label', 'Remove link')
+    item.row = el('div', { class: 'social-row' }, name, url, del)
+    fields.push(item)
+    links.append(item.row)
+    if (!link) {
+      name.focus()
+      changed()
+    }
+  }
+  design.links.forEach(appendLink)
+  const tokens = el('div', { class: 'tokens' })
+  for (const token of ['{user}', '{server}', '{server.memberCount}']) {
+    tokens.append(
+      button(token, () => {
+        if (
+          body.value.length -
+            (body.selectionEnd - body.selectionStart) +
+            token.length >
+          body.maxLength
+        )
+          return toast('Keep the message under 400 characters.', true)
+        body.setRangeText(token, body.selectionStart, body.selectionEnd, 'end')
+        body.focus()
+        changed()
+      }),
+    )
+  }
+  const values = {
+    user: member.display,
+    'user.mention': member.display,
+    'user.name': member.display,
+    'user.username': member.username,
+    'user.id': member.id,
+    server: g.name,
+    'server.name': g.name,
+    'server.id': server,
+    'server.memberCount': member.count,
+    'server.member_count': member.count,
+    'server.boostCount': member.boosts,
+    'guild.name': g.name,
+    'guild.member_count': member.count,
+  }
+  const render = (str) =>
+    str.replace(/\{([\w.]+)\}/g, (match, key) =>
+      Object.hasOwn(values, key) ? String(values[key]) : match,
+    )
+  const selected = el('div', { class: 'preview-destination' })
+  const bodyPreview = el('div', { class: 'preview-text' })
+  const titlePreview = el('strong')
+  const footerPreview = el('span', { class: 'preview-footer' })
+  const banner = el('img', {
+    class: 'preview-art',
+    alt: 'Uploaded greeting image',
+  })
+  const memberCard = el(
+    'div',
+    { class: 'preview-card' },
+    el('img', { src: '/avatar.png', alt: '' }),
+    el(
+      'div',
+      {},
+      el('span', {}, title),
+      el('strong', {}, member.display),
+      el('small', {}, g.name + ' / ' + member.count + ' members'),
+    ),
+  )
+  const previewButtons = el('div', { class: 'preview-links' })
+  const message = el('div', { class: 'preview-message' })
+  const botHeader = el(
+    'div',
+    { class: 'preview-header' },
+    el('img', { src: g.profile.avatar || '/vamp.png', alt: '' }),
+    el('strong', {}, g.profile.nick || 'Vamp'),
+    el('span', {}, 'APP'),
+  )
+  const accent = el('div', { class: 'preview-embed' })
+  accent.style.borderLeftColor = settings.color
+  preview.append(
+    el('div', { class: 'preview-top' }, el('h2', {}, 'Live preview'), selected),
+    botHeader,
+    message,
+    previewButtons,
+  )
+  function refresh() {
+    const useEmbed = style.value === 'embed'
+    const showCard = style.value === 'card' && !image
+    embed.hidden = style.value !== 'embed'
+    privateField.hidden = !dm.checked
+    privateText.disabled = !dm.checked
+    addLink.disabled = fields.length >= 5
+    fileName.textContent = newFile
+      ? newFile.name
+      : image
+        ? 'Saved ' + saved.format.toUpperCase()
+        : 'PNG, JPG, WebP or GIF · 4 MB max'
+    replace.textContent = image ? 'Replace image' : 'Upload image'
+    remove.hidden = !image
+    selected.textContent = dest.value
+      ? dest.selectedOptions[0]?.textContent
+      : 'Channel disabled'
+    titlePreview.textContent = render(heading.value.trim() || title)
+    bodyPreview.textContent = render(body.value)
+    footerPreview.textContent = render(footer.value.trim() || settings.footer)
+    if (image && banner.getAttribute('src') !== image) banner.src = image
+    if (!image) banner.removeAttribute('src')
+    const content = [
+      bodyPreview,
+      image ? banner : showCard ? memberCard : null,
+    ].filter(Boolean)
+    if (useEmbed) {
+      accent.replaceChildren(titlePreview, ...content, footerPreview)
+      message.replaceChildren(accent)
+    } else message.replaceChildren(...content)
+    previewButtons.replaceChildren(
+      ...fields.map((f) =>
+        el('span', {}, f.name.value.trim() || 'Link', ' ↗'),
+      ),
+    )
+  }
+  function changed() {
+    editor.dataset.unsaved = 'true'
+    refresh()
+  }
+  const controls = el(
+    'div',
+    { class: 'greeting-controls' },
+    grid(label(title + ' channel', dest), label('Message style', style)),
+    label('Message', body),
+    tokens,
+    embed,
+    el('div', { class: 'greeting-block' }, el('h3', {}, 'Image or GIF'), media),
+    el(
+      'div',
+      { class: 'greeting-block' },
+      el(
+        'div',
+        { class: 'social-header' },
+        el('h3', {}, 'Social links'),
+        addLink,
+      ),
+      links,
+    ),
+    el(
+      'details',
+      { class: 'delivery-settings' },
+      el('summary', {}, 'Delivery options'),
+      label('Delete after (seconds) · 0 keeps the message', seconds),
+      welcome ? label('Notify the joining member with {user}', ping) : null,
+      welcome ? label('Send a private greeting too', dm) : null,
+      welcome ? privateField : null,
+    ),
+    extra.length
+      ? p(
+          'Extra channels stay active. Manage them with /config ' +
+            kind +
+            ' menu.',
+        )
+      : null,
+    !g.greetings
+      ? el(
+          'p',
+          { class: 'greeting-warning' },
+          'Update and restart Vamp on OriHost to enable saving.',
+        )
+      : null,
+    el(
+      'div',
+      { class: 'actions' },
+      save,
+      button('Reset', () => {
+        if (!locked) greetingPage()
+      }),
+    ),
+  )
+  editor.append(controls, preview)
+  editor.oninput = changed
+  editor.onchange = changed
+  editor.onsubmit = async (event) => {
+    event.preventDefault()
+    if (locked || !g.greetings) return
+    const data = {
+      revision: g.revision,
+      kind,
+      channel: dest.value,
+      style: style.value,
+      text: body.value,
+      seconds: Number(seconds.value),
+      ping: welcome && ping.checked,
+      design: {
+        title: heading.value,
+        footer: footer.value,
+        links: fields.map(({ name, url }) => ({
+          label: name.value,
+          url: url.value,
+        })),
+      },
+      ...(welcome
+        ? { dm: { enabled: dm.checked, text: privateText.value } }
+        : {}),
+    }
+    const editable = [
+      ...editor.querySelectorAll('input, select, textarea, button'),
+    ]
+    const enabled = editable.filter((c) => !c.disabled)
+    enabled.forEach((c) => (c.disabled = true))
+    save.textContent = 'Saving…'
+    try {
+      if (newFile === null) data.image = null
+      if (newFile) {
+        const file = newFile
+        data.image = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result.split(',')[1])
+          reader.onerror = () => reject(Error('Could not read this image.'))
+          reader.readAsDataURL(file)
+        })
+      }
+      if (serverPath === path() && editor.isConnected)
+        await send('greetings', data, title + ' saved for ' + g.name)
+    } catch (err) {
+      toast(err.message, true)
+    } finally {
+      enabled.forEach((c) => (c.disabled = false))
+      save.textContent = 'Save changes'
+    }
+  }
+  const observer = new MutationObserver(() => {
+    if (!editor.isConnected) {
+      if (image.startsWith('blob:')) URL.revokeObjectURL(image)
+      observer.disconnect()
+    }
+  })
+  view.replaceChildren(
+    el(
+      'div',
+      { class: 'greeting-head' },
+      el('h1', {}, 'Welcome & Goodbye'),
+      switcher,
+    ),
+    editor,
+  )
+  observer.observe(view, { childList: true })
+  refresh()
+}
+
 function customPage() {
   const name = input('', 32),
     body = area('', 1500)
@@ -611,6 +997,12 @@ function premiumPage() {
   )
 }
 function go(tab) {
+  if (locked) return
+  if (
+    view.querySelector('form[data-unsaved]') &&
+    !window.confirm('Discard unsaved changes?')
+  )
+    return
   if (location.hash === '#' + tab) draw()
   else location.hash = tab
   window.scrollTo(0, 0)
@@ -687,6 +1079,15 @@ async function init() {
   list.id = 'servers'
   $('#servers').replaceWith(list)
   list.onchange = () => {
+    if (
+      locked ||
+      (view.querySelector('form[data-unsaved]') &&
+        !window.confirm('Discard unsaved changes?'))
+    ) {
+      list.value = server
+      return
+    }
+    greetingKind = 'welcome'
     server = list.value
     g = null
     view.replaceChildren(p('Loading server…'))
@@ -694,6 +1095,9 @@ async function init() {
     load().catch((e) => toast(e.message, true))
   }
   window.onhashchange = draw
+  window.addEventListener('beforeunload', (e) => {
+    if (view.querySelector('form[data-unsaved]')) e.preventDefault()
+  })
   await load()
 }
 init().catch((e) => {

@@ -84,7 +84,7 @@ export async function dashboardAccess(client, conf) {
     view.rest = client.rest
     view.user = new ClientUser(view, bot)
     try {
-      const g = await view.guilds.fetch({ guild: gid, withCounts: false })
+      const g = await view.guilds.fetch({ guild: gid, withCounts: details })
       if (g.id !== gid) return null
       const m = await live(g, uid)
       if (!staff(m)) return null

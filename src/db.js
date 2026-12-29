@@ -77,6 +77,7 @@ export async function saveSettings(
   s,
   revision,
   author = null,
+  after = null,
 ) {
   return transaction(db, async (c) => {
     const r = await c.query(
@@ -84,6 +85,7 @@ export async function saveSettings(
       [guild, settings.parse(s), revision, author],
     )
     check(r.rowCount, 'Settings changed. Reload before saving.')
+    if (after) await after(c)
     await audit(c, guild, actor, 'Updated server settings')
   })
 }

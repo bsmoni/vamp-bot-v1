@@ -457,16 +457,27 @@ const imageOptions = {
 }
 test('Welcome image supports an actual slash attachment and prefix upload', () => {
   const root = slash().find((c) => c.name === 'config')
-  const image = root.options.find((g) => g.name === 'welcome')
+  const image = root.options
+    .find((g) => g.name === 'welcome')
     .options.find((c) => c.name === 'image')
   assert.equal(image.options[0].type, 11)
   assert.equal(image.options[0].required, true)
   assert.deepEqual(parsePrefix(',welcome image', ','), {
-    key: 'welcome-image', args: {},
+    key: 'welcome-image',
+    args: {},
   })
-  assert.equal(parsePrefix('!welcome image-remove', '!').key, 'welcome-image-remove')
-  assert.throws(() => parsePrefix(',welcome image https://example.com/image.gif', ','))
-  assert.equal(parseSlash({ commandName: 'config', options: imageOptions }).args.attachment, imageUpload)
+  assert.equal(
+    parsePrefix('!welcome image-remove', '!').key,
+    'welcome-image-remove',
+  )
+  assert.throws(() =>
+    parsePrefix(',welcome image https://example.com/image.gif', ','),
+  )
+  assert.equal(
+    parseSlash({ commandName: 'config', options: imageOptions }).args
+      .attachment,
+    imageUpload,
+  )
 })
 
 test('Welcome uploads preserve GIF frames and reject invalid files and external hosts', async () => {
@@ -478,68 +489,280 @@ test('Welcome uploads preserve GIF frames and reject invalid files and external 
   const loaded = await readWelcomeUpload(imageUpload, download)
   assert.equal(loaded.format, 'gif')
   assert.deepEqual(loaded.bytes, welcomeGif)
-  assert.equal((await sharp(loaded.bytes, { animated: true }).metadata()).pages, 2)
-  const forbidden = () => { throw Error('Unexpected download') }
+  assert.equal(
+    (await sharp(loaded.bytes, { animated: true }).metadata()).pages,
+    2,
+  )
+  const forbidden = () => {
+    throw Error('Unexpected download')
+  }
   await assert.rejects(readWelcomeUpload(undefined, forbidden), /Attach/)
-  await assert.rejects(readWelcomeUpload({ ...imageUpload, size: 4194305 }, forbidden), /4 MB/)
   await assert.rejects(
-    readWelcomeUpload({ ...imageUpload, url: 'https://cdn.discordapp.com.evil.example/attachments/123/456/x' }, forbidden),
+    readWelcomeUpload({ ...imageUpload, size: 4194305 }, forbidden),
+    /4 MB/,
+  )
+  await assert.rejects(
+    readWelcomeUpload(
+      {
+        ...imageUpload,
+        url: 'https://cdn.discordapp.com.evil.example/attachments/123/456/x',
+      },
+      forbidden,
+    ),
     /directly to Discord/,
   )
   await assert.rejects(
-    readWelcomeUpload({ ...imageUpload, size: 3 }, async () => new Response('bad')),
+    readWelcomeUpload(
+      { ...imageUpload, size: 3 },
+      async () => new Response('bad'),
+    ),
     /supported image/,
   )
   await assert.rejects(
-    readWelcomeUpload(imageUpload, async () => new Response(Buffer.alloc(4194305))),
+    readWelcomeUpload(
+      imageUpload,
+      async () => new Response(Buffer.alloc(4194305)),
+    ),
     /Could not download/,
   )
 })
 
-dbTest('Custom banner persists per server; comma, slash, preview, join, replacement and removal work', async (t) => {
-  const { db, ctx, other } = await scope(t)
-  await ctx.exec('welcome add ' + ctx.ch.id + ' text Welcome {user}!')
-  await other.exec('welcome add ' + other.ch.id + ' text Other server')
-  const png = await sharp({ create: { width: 8, height: 4, channels: 3, background: 'red' } }).png().toBuffer()
-  const pngUpload = { ...imageUpload, size: png.length }
-  let fetches = 0
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    fetches++
-    return new Response(url.search.includes('png') ? png : welcomeGif)
-  })
-  const handlers = new Map()
-  const unwire = wire({
-    on: (event, fn) => handlers.set(event, fn),
-    once: () => {},
-  }, db, {})
-  t.after(unwire)
-  const prefixUpload = {
-    id: id(105), guild: ctx.g, channel: ctx.ch, member: ctx.m,
-    author: ctx.m.user, content: ',welcome image', type: MessageType.Default,
-    attachments: new Collection([[id(106), imageUpload]]),
-  }
-  await handlers.get(Events.MessageCreate)(prefixUpload)
-  assert.match(ctx.posts.last().payload.content, /saved/)
-  const preview = await ctx.exec('welcome preview')
-  assert.equal(preview.files[0].name, 'vamp-welcome.gif')
-  assert.deepEqual(preview.files[0].attachment, welcomeGif)
-  assert.doesNotMatch(preview.text, /<@/)
-  assert.equal((await other.exec('welcome preview')).files, undefined)
-  await memberEvent(db, ctx.victim, true)
-  assert.deepEqual(ctx.posts.last().payload.files[0].attachment, welcomeGif)
-  assert.match(ctx.posts.last().payload.content, /Welcome Moni/)
-  assert.equal(fetches, 1)
-  const i = {
-    isChatInputCommand: () => true,
-    commandName: 'config',
-    options: { ...imageOptions, getAttachment: () => ({ ...pngUpload, url: imageUpload.url + '&png' }) },
-  }
-  await assert.rejects(interact({ ...ctx, m: ctx.victim }, i), /ManageGuild/)
-  await interact(ctx, i)
-  const updated = await ctx.exec('welcome preview')
-  assert.equal(updated.files[0].name, 'vamp-welcome.png')
-  assert.deepEqual(updated.files[0].attachment, png)
-  assert.equal(fetches, 2)
-  await ctx.exec('welcome image-remove')
-  assert.equal((await ctx.exec('welcome preview')).files, undefined)
-})
+dbTest(
+  'Custom banner persists per server; comma, slash, preview, join, replacement and removal work',
+  async (t) => {
+    const { db, ctx, other } = await scope(t)
+    await ctx.exec('welcome add ' + ctx.ch.id + ' text Welcome {user}!')
+    await other.exec('welcome add ' + other.ch.id + ' text Other server')
+    const png = await sharp({
+      create: { width: 8, height: 4, channels: 3, background: 'red' },
+    })
+      .png()
+      .toBuffer()
+    const pngUpload = { ...imageUpload, size: png.length }
+    let fetches = 0
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      fetches++
+      return new Response(url.search.includes('png') ? png : welcomeGif)
+    })
+    const handlers = new Map()
+    const unwire = wire(
+      {
+        on: (event, fn) => handlers.set(event, fn),
+        once: () => {},
+      },
+      db,
+      {},
+    )
+    t.after(unwire)
+    const prefixUpload = {
+      id: id(105),
+      guild: ctx.g,
+      channel: ctx.ch,
+      member: ctx.m,
+      author: ctx.m.user,
+      content: ',welcome image',
+      type: MessageType.Default,
+      attachments: new Collection([[id(106), imageUpload]]),
+    }
+    await handlers.get(Events.MessageCreate)(prefixUpload)
+    assert.match(ctx.posts.last().payload.content, /saved/)
+    const preview = await ctx.exec('welcome preview')
+    assert.equal(preview.files[0].name, 'vamp-welcome.gif')
+    assert.deepEqual(preview.files[0].attachment, welcomeGif)
+    assert.doesNotMatch(preview.text, /<@/)
+    assert.equal((await other.exec('welcome preview')).files, undefined)
+    await memberEvent(db, ctx.victim, true)
+    assert.deepEqual(ctx.posts.last().payload.files[0].attachment, welcomeGif)
+    assert.match(ctx.posts.last().payload.content, /Welcome Moni/)
+    assert.equal(fetches, 1)
+    const i = {
+      isChatInputCommand: () => true,
+      commandName: 'config',
+      options: {
+        ...imageOptions,
+        getAttachment: () => ({ ...pngUpload, url: imageUpload.url + '&png' }),
+      },
+    }
+    await assert.rejects(interact({ ...ctx, m: ctx.victim }, i), /ManageGuild/)
+    await interact(ctx, i)
+    const updated = await ctx.exec('welcome preview')
+    assert.equal(updated.files[0].name, 'vamp-welcome.png')
+    assert.deepEqual(updated.files[0].attachment, png)
+    assert.equal(fetches, 2)
+    await ctx.exec('welcome image-remove')
+    assert.equal((await ctx.exec('welcome preview')).files, undefined)
+  },
+)
+
+dbTest(
+  'Dashboard edits reach the next join and leave with isolated images, links and channels',
+  async (t) => {
+    const { web } = await import('../src/web.js')
+    const { once } = await import('node:events')
+    const { db, ctx, other } = await scope(t)
+    const { g, m, ch, victim } = ctx
+    const origin = 'http://127.0.0.1:3090'
+    ctx.me.displayAvatarURL = () => '/vamp.png'
+    const client = {
+      guilds: {
+        cache: new Collection([
+          [g.id, g],
+          [other.g.id, other.g],
+        ]),
+      },
+    }
+    const session = {
+      username: 'Manager',
+      guilds: [g.id],
+      uid: m.id,
+      csrf: 'csrf',
+    }
+    await db.query(
+      "INSERT INTO sessions(hash,uid,username,csrf,expires,guilds) VALUES(encode(sha256('mock'::bytea),'hex'),$1,$2,$3,now()+interval '1 hour',$4)",
+      [m.id, session.username, session.csrf, session.guilds],
+    )
+    const app = web(client, db, { base: origin, app: bot })
+    const http = app.listen(0, '127.0.0.1')
+    await once(http, 'listening')
+    t.after(() => http.close())
+    const api = 'http://127.0.0.1:' + http.address().port + '/api/g/'
+    const headers = {
+      origin,
+      cookie: 'vamp=mock',
+      'x-vamp-csrf': 'csrf',
+      'content-type': 'application/json',
+    }
+    const post = (body, h = headers, gid = g.id) =>
+      fetch(api + gid + '/greetings', {
+        method: 'POST',
+        headers: h,
+        body: JSON.stringify(body),
+      })
+    const load = async () => (await fetch(api + g.id, { headers })).json()
+    const media = (kind, gid = g.id) =>
+      fetch(api + gid + '/greetings/' + kind + '/image', { headers })
+    const design = {
+      title: 'Welcome to {server}',
+      footer: 'Member {server.memberCount}',
+      links: [{ label: 'Twitch', url: 'https://twitch.tv/vamp' }],
+    }
+    const welcome = {
+      revision: 0,
+      kind: 'welcome',
+      style: 'embed',
+      channel: ch.id,
+      ping: true,
+      seconds: 0,
+      text: 'Welcome {user}!',
+      design,
+      image: welcomeGif.toString('base64'),
+    }
+    assert.equal(
+      (await post(welcome, { ...headers, origin: 'https://unknown.example' }))
+        .status,
+      403,
+    )
+    assert.equal(
+      (await post(welcome, { ...headers, 'x-vamp-csrf': 'wrong' })).status,
+      403,
+    )
+    assert.equal((await post(welcome, headers, other.g.id)).status, 403)
+    assert.equal((await post({ ...welcome, channel: id(88) })).status, 400)
+    assert.equal(
+      (await post({ ...welcome, image: Buffer.from('bad').toString('base64') }))
+        .status,
+      400,
+    )
+    for (const url of [
+      'javascript:alert(1)',
+      'http://example.com',
+      'https://example.com@unknown.example',
+      'https://127.0.0.1',
+    ]) {
+      assert.equal(
+        (
+          await post({
+            ...welcome,
+            design: { ...design, links: [{ label: 'Bad', url }] },
+          })
+        ).status,
+        400,
+      )
+    }
+    assert.equal(
+      (
+        await post({
+          ...welcome,
+          design: { ...design, links: Array(6).fill(design.links[0]) },
+        })
+      ).status,
+      400,
+    )
+    assert.equal((await post(welcome)).status, 200)
+    const snapshot = await load()
+    assert.equal(snapshot.greetings.welcome.format, 'gif')
+    assert.equal(snapshot.greetings.goodbye.format, null)
+    assert.ok(!JSON.stringify(snapshot).includes(welcome.image))
+    assert.equal((await post(welcome)).status, 400)
+    const image = await media('welcome')
+    assert.equal(image.headers.get('content-type'), 'image/gif')
+    assert.equal(image.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), welcomeGif)
+    assert.equal((await media('welcome', other.g.id)).status, 403)
+    await memberEvent(db, victim, true)
+    const joined = ctx.posts.last().payload
+    assert.equal(joined.embeds[0].data.title, 'Welcome to Test server')
+    assert.equal(joined.embeds[0].data.footer.text, 'Member 72')
+    assert.equal(
+      joined.embeds[0].data.image.url,
+      'attachment://vamp-welcome.gif',
+    )
+    assert.deepEqual(joined.allowedMentions.users, [user])
+    assert.deepEqual(joined.files[0].attachment, welcomeGif)
+    assert.equal(
+      joined.components[0].toJSON().components[0].url,
+      design.links[0].url,
+    )
+    assert.equal(
+      (await ctx.exec('welcome preview')).components[0].toJSON().components[0]
+        .label,
+      'Twitch',
+    )
+    const png = await sharp({
+      create: { width: 8, height: 4, channels: 3, background: 'black' },
+    })
+      .png()
+      .toBuffer()
+    const goodbye = {
+      ...welcome,
+      revision: snapshot.revision,
+      kind: 'goodbye',
+      ping: false,
+      text: 'Bye {user}',
+      design: { title: 'See you later', footer: '', links: [] },
+      image: png.toString('base64'),
+    }
+    assert.equal((await post({ ...goodbye, ping: true })).status, 400)
+    assert.equal((await post(goodbye)).status, 200)
+    await memberEvent(db, victim, false)
+    const left = ctx.posts.last().payload
+    assert.equal(left.embeds[0].data.description, 'Bye Moni')
+    assert.equal(left.embeds[0].data.image.url, 'attachment://vamp-goodbye.png')
+    assert.deepEqual(left.files[0].attachment, png)
+    assert.deepEqual(left.allowedMentions, safe)
+    assert.equal(left.components, undefined)
+    const next = (await load()).revision
+    assert.equal(
+      (await post({ ...goodbye, revision: next, image: null })).status,
+      200,
+    )
+    assert.equal((await media('goodbye')).status, 404)
+    assert.equal((await media('welcome')).status, 200)
+    await ctx.exec('welcome image-remove')
+    assert.equal((await post({ ...welcome, revision: next + 1 })).status, 400)
+    assert.equal((await media('welcome')).status, 404)
+    assert.equal((await load()).settings.goodbyeText, goodbye.text)
+    m.permissions = no
+    assert.equal((await post({ ...welcome, revision: next + 2 })).status, 403)
+  },
+)

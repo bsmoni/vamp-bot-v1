@@ -1,10 +1,19 @@
-import { PermissionFlagsBits as P } from 'discord.js'
+import {
+  ButtonBuilder,
+  ButtonStyle,
+  PermissionFlagsBits as P,
+} from 'discord.js'
 import { check, safe } from './config.js'
-import { card, clean, log } from './common.js'
+import { card, clean, log, row } from './common.js'
+import { greetingDesign } from './greeting-editor.js'
 import { update, textChannel } from './permissions.js'
 import { text, lines } from './mod-utils.js'
 import { welcomeImage } from './welcome-card.js'
-import { loadWelcomeImage, saveWelcomeImage, removeWelcomeImage } from './welcome-upload.js'
+import {
+  loadWelcomeImage,
+  saveWelcomeImage,
+  removeWelcomeImage,
+} from './welcome-upload.js'
 const titles = {
   welcome: 'Welcome',
   goodbye: 'Goodbye',
@@ -54,35 +63,69 @@ export function routes(s, kind) {
     })
   return routes
 }
-export async function greetingPayload(s, g, m, route, preview = false, customImage = null) {
+export async function greetingPayload(
+  s,
+  g,
+  m,
+  route,
+  preview = false,
+  customImage = null,
+  design = null,
+) {
   const ping = route.kind === 'welcome' && route.ping && !preview
   const body = greetingText(route.text, g, m, ping)
   const allowedMentions = ping ? { ...safe, users: [m.id] } : safe
-  if (route.kind === 'welcome' && customImage)
-    return { content: body, files: [customImage], allowedMentions }
-  if (route.style === 'text') return { content: body, allowedMentions }
+  const components = design?.links.length
+    ? [
+        row(
+          ...design.links.map(({ label, url }) =>
+            new ButtonBuilder()
+              .setStyle(ButtonStyle.Link)
+              .setURL(url)
+              .setLabel(label),
+          ),
+        ),
+      ]
+    : undefined
+  const base = { allowedMentions, ...(components ? { components } : {}) }
+  // A legacy Discord upload is a standalone banner unless the dashboard
+  // explicitly configured an embed. Never change unedited greetings.
+  if (customImage && (route.style !== 'embed' || !design))
+    return { ...base, content: body, files: [customImage] }
+  if (route.style === 'text') return { ...base, content: body }
   if (route.style === 'card') {
     const image = await welcomeImage(g, m, route.kind).catch(() => null)
-    if (image) return { content: body, files: [image], allowedMentions }
+    if (image) return { ...base, content: body, files: [image] }
   }
-  const embed = card(s, titles[route.kind], body)
+  const title = design?.title
+    ? greetingText(design.title, g, m).slice(0, 220)
+    : titles[route.kind]
+  const embed = card(s, title, body)
+  if (design?.footer)
+    embed.setFooter({ text: greetingText(design.footer, g, m) })
+  if (customImage) embed.setImage('attachment://' + customImage.name)
   return {
+    ...base,
     embeds: [embed],
-    allowedMentions,
+    ...(customImage ? { files: [customImage] } : {}),
     ...(ping && body.includes('<@' + m.id + '>')
       ? { content: '<@' + m.id + '>' }
       : {}),
   }
+}
+async function visuals(db, guild, kind) {
+  if (kind === 'boosts') return []
+  return Promise.all([
+    loadWelcomeImage(db, guild, kind).catch(() => null),
+    greetingDesign(db, guild, kind).catch(() => null),
+  ])
 }
 export async function greet(db, st, m, kind) {
   const g = m.guild,
     s = st.s
   if (m.user.bot) return
   const channels = routes(s, kind)
-  const customImage =
-    kind === 'welcome' && channels.length
-      ? await loadWelcomeImage(db, g.id).catch(() => null)
-      : null
+  const [image, design] = channels.length ? await visuals(db, g.id, kind) : []
   const jobs = channels.map(async (r) => {
     const c = g.channels.cache.get(r.channel)
     if (
@@ -91,10 +134,24 @@ export async function greet(db, st, m, kind) {
     )
       return
     if (kind !== 'goodbye' && !c.permissionsFor(m)?.has(P.ViewChannel)) return
-    const payload = await greetingPayload(s, g, m, r, false, customImage)
-    if (payload.files && !c.permissionsFor(g.members.me)?.has(P.AttachFiles)) {
-      delete payload.files
-    }
+    const perms = c.permissionsFor(g.members.me)
+    const primary = r.channel === s[kind]
+    const artwork = kind === 'welcome' || primary ? image : null
+    const edited = primary ? design : null
+    const fallback = !perms.has(P.EmbedLinks) && r.style === 'embed'
+    const route =
+      fallback || (r.style === 'card' && !perms.has(P.AttachFiles))
+        ? { ...r, style: 'text' }
+        : r
+    const payload = await greetingPayload(
+      s,
+      g,
+      m,
+      route,
+      false,
+      perms.has(P.AttachFiles) ? artwork : null,
+      edited,
+    )
     const sent = await c.send(payload)
     if (r.seconds) {
       const timer = setTimeout(
@@ -142,8 +199,13 @@ export async function greetings(ctx) {
   const existing = list.find((r) => r.channel === a.channel)
   if (key === 'welcome-image') {
     await saveWelcomeImage(ctx.db, g.id, a.attachment)
-    return 'Custom welcome image saved for this server. Use ' + s.prefix +
-      'welcome preview to see it. To remove it, use ' + s.prefix + 'welcome image-remove.'
+    return (
+      'Custom welcome image saved for this server. Use ' +
+      s.prefix +
+      'welcome preview to see it. To remove it, use ' +
+      s.prefix +
+      'welcome image-remove.'
+    )
   }
   if (key === 'welcome-image-remove') {
     await removeWelcomeImage(ctx.db, g.id)
@@ -187,12 +249,22 @@ export async function greetings(ctx) {
     text(ctx, r.channel)
     if (key.endsWith('-view'))
       return 'Template in <#' + r.channel + '>\n' + clean(r.text)
-    const customImage = kind === 'welcome' ? await loadWelcomeImage(ctx.db, g.id) : null
-    const payload = await greetingPayload(s, g, m, r, true, customImage)
+    const [image, design] = await visuals(ctx.db, g.id, kind)
+    const primary = r.channel === s[kind]
+    const payload = await greetingPayload(
+      s,
+      g,
+      m,
+      r,
+      true,
+      kind === 'welcome' || primary ? image : null,
+      primary ? design : null,
+    )
     return {
       text: payload.content,
       files: payload.files,
       embeds: payload.embeds,
+      components: payload.components,
     }
   }
   if (key.startsWith('no')) {
